@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthGuard } from './auth/auth.guard';
+import { AuthController, UsuariosController } from './auth/auth.controller';
 import { PrismaModule } from './prisma.service';
 import { EstoqueController } from './estoque/estoque.controller';
 import { EstoqueService } from './estoque/estoque.service';
@@ -22,7 +25,7 @@ import { ImobilizadoController } from './contabil/imobilizado';
 
 @Module({
   imports: [PrismaModule],
-  controllers: [SaudeController, EstoqueController, CartaoExtratoController, CartoesController, ContasPagarController, FinanceiroController, ImportacaoController, FiscalController, PainelController, BoletosController, ProducaoController, VendasController, EstoqueVendasController, RelatoriosController, ExtratosPdfController, ImobilizadoController, ContabilController],
-  providers: [EstoqueService, FinanceiroService, EstoqueVendasService],
+  controllers: [AuthController, UsuariosController, SaudeController, EstoqueController, CartaoExtratoController, CartoesController, ContasPagarController, FinanceiroController, ImportacaoController, FiscalController, PainelController, BoletosController, ProducaoController, VendasController, EstoqueVendasController, RelatoriosController, ExtratosPdfController, ImobilizadoController, ContabilController],
+  providers: [{ provide: APP_GUARD, useClass: AuthGuard }, EstoqueService, FinanceiroService, EstoqueVendasService],
 })
 export class AppModule {}
