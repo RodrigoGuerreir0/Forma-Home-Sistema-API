@@ -1,0 +1,755 @@
+// Banco de dados do sistema Forma Home (MySQL).
+// Os nomes dos campos seguem o padrão do sistema antigo (snake_case) para o front continuar igual.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------- Estoque ----------------
+
+model Insumo {
+  id                  String  @id @db.VarChar(64)
+  nome                String  @db.VarChar(255)
+  unidade             String  @db.VarChar(10)
+  estoque_atual       Float   @default(0)
+  custo_medio         Float   @default(0)
+  estoque_minimo      Float   @default(0)
+  embalagem_nome      String  @default("") @db.VarChar(100)
+  embalagem_qtd       Float?
+  unidade_consumo_nome String @default("") @db.VarChar(100)
+  corte_isopor        Boolean @default(false)
+  // producao = vira vaso e entra no CMV; uso_consumo = material de uso da empresa (despesa, fora do CMV)
+  grupo               String  @default("producao") @db.VarChar(20)
+
+  @@index([nome])
+  @@map("insumos")
+}
+
+model Produto {
+  id          String @id @db.VarChar(64)
+  nome        String @db.VarChar(255)
+  sku         String @default("") @db.VarChar(100)
+  mao_de_obra Float  @default(0)
+
+  @@index([nome])
+  @@map("produtos")
+}
+
+model FichaTecnica {
+  id         Int    @id @default(autoincrement())
+  produto_id String @db.VarChar(64)
+  insumo_id  String @db.VarChar(64)
+  quantidade Float
+
+  @@index([produto_id])
+  @@index([insumo_id])
+  @@map("ficha_tecnica")
+}
+
+model NotaCompra {
+  id              String @id @db.VarChar(64)
+  chave_acesso    String @unique @db.VarChar(64)
+  numero          String @default("") @db.VarChar(30)
+  fornecedor      String @default("") @db.VarChar(255)
+  cnpj_fornecedor String @default("") @db.VarChar(20)
+  data_emissao    String @db.VarChar(10)
+  valor_total     Float  @default(0)
+  // nota dada como quitada à mão (ex.: pagou menos por desconto/abatimento): sai de "notas em aberto"
+  quitada_em      String? @db.VarChar(10)
+  quitada_motivo  String  @default("") @db.VarChar(255)
+  criado_em       String @db.VarChar(40)
+
+  @@map("notas_compra")
+}
+
+model NotaXml {
+  chave_acesso String @id @db.VarChar(64)
+  xml          String @db.LongText
+
+  @@map("notas_xml")
+}
+
+model Movimentacao {
+  id                 String  @id @db.VarChar(64)
+  data               String  @db.VarChar(10)
+  tipo               String  @db.VarChar(30)
+  insumo_id          String? @db.VarChar(64)
+  produto_id         String? @db.VarChar(64)
+  quantidade         Float
+  custo_unitario     Float
+  custo_total        Float
+  motivo             String  @db.VarChar(40)
+  nota_id            String? @db.VarChar(64)
+  quantidade_produto Float?
+  lote_id            String? @db.VarChar(64)
+  componente         String? @db.VarChar(30)
+  devolucao_id       String? @db.VarChar(64)
+  nota_venda_id      String? @db.VarChar(64)
+  unidade_original   String? @db.VarChar(10)
+  fator_unidade      Float?
+  criado_em          String  @db.VarChar(40)
+
+  @@index([data, criado_em])
+  @@index([criado_em])
+  @@index([insumo_id])
+  @@index([lote_id])
+  @@index([nota_id])
+  @@index([nota_venda_id])
+  @@map("movimentacoes")
+}
+
+model MapaXml {
+  id                 Int    @id @default(autoincrement())
+  cnpj_fornecedor    String @db.VarChar(20)
+  codigo_produto_xml String @db.VarChar(100)
+  insumo_id          String @db.VarChar(64)
+  fator_conversao    Float  @default(1)
+  unidade_xml        String @default("") @db.VarChar(20)
+
+  @@unique([cnpj_fornecedor, codigo_produto_xml])
+  @@map("mapa_xml")
+}
+
+model Config {
+  id    String @id @db.VarChar(64)
+  valor Float?
+  dados Json?
+
+  @@map("config")
+}
+
+// ---------------- Financeiro ----------------
+
+model ContaBancaria {
+  id            String  @id @db.VarChar(64)
+  nome          String  @db.VarChar(255)
+  banco         String  @db.VarChar(100)
+  saldo_inicial Float   @default(0)
+  tipo          String  @default("corrente") @db.VarChar(20)
+
+  @@map("contas_bancarias")
+}
+
+model Categoria {
+  id      String  @id @db.VarChar(64)
+  nome    String  @db.VarChar(255)
+  sistema String? @db.VarChar(30)
+
+  @@map("categorias")
+}
+
+model RegraExata {
+  id           Int    @id @default(autoincrement())
+  conta_id     String @db.VarChar(64)
+  sinal        String @db.VarChar(10)
+  chave_exata  String @db.VarChar(500)
+  categoria_id String @db.VarChar(64)
+
+  @@unique([conta_id, sinal, chave_exata])
+  @@map("regras_exatas")
+}
+
+model Lancamento {
+  id                  String  @id @db.VarChar(64)
+  conta_id            String  @db.VarChar(64)
+  data                String  @db.VarChar(10)
+  descricao           String  @db.Text
+  documento           String  @default("") @db.VarChar(255)
+  valor               Float
+  hash                String  @db.VarChar(80)
+  chave               String  @db.Text
+  chave_exata         String  @default("") @db.VarChar(500)
+  categoria_id        String? @db.VarChar(64)
+  categoria_auto      Boolean @default(false)
+  observacao          String  @db.Text
+  importacao_id       String? @db.VarChar(64)
+  importacao_mesclada String? @db.VarChar(64)
+  manual              Boolean @default(false)
+  mesclado_manual     Boolean @default(false)
+  // aplicação / resgate entre contas
+  transf_par_id       String? @db.VarChar(64)
+  transf_conta_id     String? @db.VarChar(64)
+  transf_espelho      Boolean @default(false)
+  // transferência entre contas correntes (categoria "Transferencia entre contas"): o lançamento da outra conta
+  par_transf_id       String? @db.VarChar(64)
+  criado_em           String  @db.VarChar(40)
+
+  vinculos LancamentoVinculo[]
+
+  @@unique([conta_id, hash])
+  @@index([data])
+  @@index([conta_id, chave_exata])
+  @@index([importacao_id])
+  @@index([par_transf_id])
+  @@map("lancamentos")
+}
+
+model LancamentoVinculo {
+  id            Int        @id @default(autoincrement())
+  lancamento_id String     @db.VarChar(64)
+  nota_id       String     @db.VarChar(64)
+  valor         Float
+  lancamento    Lancamento @relation(fields: [lancamento_id], references: [id], onDelete: Cascade)
+
+  @@index([nota_id])
+  @@map("lancamento_vinculos")
+}
+
+model FreteVinculo {
+  id            String @id @db.VarChar(64)
+  lancamento_id String @unique @db.VarChar(64)
+  criterio      String @db.VarChar(20)
+  criado_em     String @db.VarChar(40)
+  notas         Json
+  itens         Json
+
+  @@map("frete_vinculos")
+}
+
+model DevolucaoReceber {
+  id             String  @id @db.VarChar(64)
+  data           String  @db.VarChar(10)
+  insumo_id      String  @db.VarChar(64)
+  quantidade     Float
+  lote_id        String  @db.VarChar(64)
+  fornecedor     String  @default("") @db.VarChar(255)
+  nf_origem      String  @default("") @db.VarChar(100)
+  custo_baixa    Float
+  valor          Float
+  status         String  @db.VarChar(30)
+  lancamento_id  String? @unique @db.VarChar(64)
+  valor_recebido Float?
+  criado_em      String  @db.VarChar(40)
+  conciliado_em  String? @db.VarChar(40)
+
+  @@index([status])
+  @@map("devolucoes_receber")
+}
+
+// ---------------- Cartões ----------------
+
+model Cartao {
+  id              String @id @db.VarChar(64)
+  nome            String @db.VarChar(255)
+  banco           String @db.VarChar(100)
+  tipo            String @db.VarChar(20)
+  dia_fechamento  Int
+  dia_vencimento  Int
+  // categoria usada no extrato bancário para pagar a fatura deste cartão (para a Contabilidade)
+  categoria_pagamento_id String? @db.VarChar(64)
+
+  @@map("cartoes")
+}
+
+// Extrato do cartão importado (OFX/CSV): cada compra, estorno ou pagamento da fatura
+model CartaoLancamento {
+  id            String  @id @db.VarChar(64)
+  cartao_id     String  @db.VarChar(64)
+  data          String  @db.VarChar(10)
+  descricao     String  @db.Text
+  documento     String  @default("") @db.VarChar(255)
+  valor         Float   // negativo = compra; positivo = estorno/crédito/pagamento
+  hash          String  @db.VarChar(80)
+  chave_exata   String  @default("") @db.VarChar(500)
+  fatura        String  @default("") @db.VarChar(7)
+  pagamento     Boolean @default(false)
+  categoria_id  String? @db.VarChar(64)
+  categoria_auto Boolean @default(false)
+  observacao    String  @default("") @db.VarChar(500)
+  importacao_id String? @db.VarChar(64)
+  // lançamento manual (botão "Novo lançamento manual" ou compras antigas da tela de compras)
+  manual        Boolean @default(false)
+  compra_id     String? @db.VarChar(64)
+  // quando uma linha importada se juntou a um lançamento manual: como o manual era (para desfazer)
+  manual_original Json?
+  criado_em     String  @db.VarChar(40)
+
+  @@unique([cartao_id, hash])
+  @@index([cartao_id, data])
+  @@index([importacao_id])
+  @@map("cartao_lancamentos")
+}
+
+model CartaoImportacao {
+  id        String @id @db.VarChar(64)
+  cartao_id String @db.VarChar(64)
+  arquivo   String @default("") @db.VarChar(255)
+  formato   String @default("") @db.VarChar(10)
+  fatura    String @default("") @db.VarChar(7)
+  qtd       Int    @default(0)
+  inicio    String @default("") @db.VarChar(10)
+  fim       String @default("") @db.VarChar(10)
+  criado_em String @db.VarChar(40)
+
+  @@index([cartao_id])
+  @@map("cartao_importacoes")
+}
+
+// Comprovantes e notas (PDF, XML ou imagem) anexados a uma linha do extrato do cartão
+model AnexoCartao {
+  id             String @id @db.VarChar(64)
+  cartao_lanc_id String @db.VarChar(64)
+  tipo           String @default("outro") @db.VarChar(30)
+  nome           String @db.VarChar(255)
+  mime           String @default("application/pdf") @db.VarChar(100)
+  tamanho        Int
+  conteudo       Bytes  @db.LongBlob
+  criado_em      String @db.VarChar(40)
+
+  @@index([cartao_lanc_id])
+  @@map("anexos_cartao")
+}
+
+// Notas do Fiscal (NF-e / NFS-e recebidas) ligadas a uma compra do cartão
+model CartaoLancDocFiscal {
+  id             Int    @id @default(autoincrement())
+  cartao_lanc_id String @db.VarChar(64)
+  doc_id         String @db.VarChar(64)
+  valor          Float
+
+  @@unique([cartao_lanc_id, doc_id])
+  @@index([doc_id])
+  @@map("cartao_lanc_docs_fiscais")
+}
+
+model CompraCartao {
+  id              String @id @db.VarChar(64)
+  cartao_id       String @db.VarChar(64)
+  descricao       String @db.VarChar(255)
+  valor_total     Float
+  parcelas        Int
+  data_compra     String @db.VarChar(10)
+  primeira_fatura String @db.VarChar(7)
+  criado_em       String @db.VarChar(40)
+
+  @@index([cartao_id])
+  @@map("compras_cartao")
+}
+
+model ParcelaCartao {
+  id             String  @id @db.VarChar(64)
+  cartao_id      String  @db.VarChar(64)
+  compra_id      String  @db.VarChar(64)
+  descricao      String  @db.VarChar(255)
+  numero         Int
+  total_parcelas Int
+  valor          Float
+  competencia    String  @db.VarChar(7)
+  vencimento     String  @db.VarChar(10)
+  data_compra    String  @db.VarChar(10)
+  paga           Boolean @default(false)
+  data_pagamento String? @db.VarChar(10)
+
+  @@index([cartao_id, competencia])
+  @@index([compra_id])
+  @@map("parcelas_cartao")
+}
+
+model VinculoFatura {
+  id            Int    @id @default(autoincrement())
+  cartao_id     String @db.VarChar(64)
+  competencia   String @db.VarChar(7)
+  lancamento_id String @db.VarChar(64)
+  vinculado_em  String @db.VarChar(40)
+
+  @@unique([cartao_id, competencia])
+  @@index([lancamento_id])
+  @@map("vinculos_fatura")
+}
+
+model PagamentoFatura {
+  id          Int     @id @default(autoincrement())
+  cartao_id   String  @db.VarChar(64)
+  competencia String  @db.VarChar(7)
+  valor_pago  Float
+  conta_id    String? @db.VarChar(64)
+  data_pagamento String? @db.VarChar(10)
+
+  @@unique([cartao_id, competencia])
+  @@map("pagamentos_fatura")
+}
+
+// ---------------- Contas a pagar ----------------
+
+model ContaPagar {
+  id                     String  @id @db.VarChar(64)
+  descricao              String  @db.VarChar(255)
+  fornecedor             String  @default("") @db.VarChar(255)
+  categoria_id           String? @db.VarChar(64)
+  valor                  Float
+  valor_estimado         Boolean @default(false)
+  vencimento             String  @db.VarChar(10)
+  observacao             String  @db.Text
+  recorrencia_id         String? @db.VarChar(64)
+  competencia            String? @db.VarChar(7)
+  grupo_id               String? @db.VarChar(64)
+  parcela                Int?
+  total_parcelas         Int?
+  status                 String  @db.VarChar(20)
+  data_pagamento         String? @db.VarChar(10)
+  valor_pago             Float?
+  conta_bancaria_id      String? @db.VarChar(64)
+  lancamento_id          String? @unique @db.VarChar(64)
+  tem_categoria_anterior Boolean @default(false)
+  categoria_anterior     String? @db.VarChar(64)
+  categoria_aplicada     String? @db.VarChar(64)
+  criado_em              String  @db.VarChar(40)
+
+  @@unique([recorrencia_id, competencia])
+  @@index([vencimento])
+  @@map("contas_pagar")
+}
+
+model RecorrenciaPagar {
+  id            String  @id @db.VarChar(64)
+  descricao     String  @db.VarChar(255)
+  fornecedor    String  @default("") @db.VarChar(255)
+  categoria_id  String? @db.VarChar(64)
+  valor         Float
+  observacao    String  @db.Text
+  periodicidade String  @db.VarChar(20)
+  dia           Int
+  tipo_valor    String  @db.VarChar(20)
+  inicio        String  @db.VarChar(10)
+  termino       String? @db.VarChar(10)
+  ajuste        String  @db.VarChar(20)
+  status        String  @db.VarChar(20)
+  excluidas     Json
+  retomada_em   String? @db.VarChar(10)
+  criado_em     String  @db.VarChar(40)
+
+  @@map("recorrencias_pagar")
+}
+
+// Arquivos PDF anexados às contas a pagar (boletos, guias, comprovantes...)
+model AnexoContaPagar {
+  id        String @id @db.VarChar(64)
+  conta_id  String @db.VarChar(160)
+  tipo      String @default("outro") @db.VarChar(30)
+  nome      String @db.VarChar(255)
+  tamanho   Int
+  conteudo  Bytes  @db.LongBlob
+  criado_em String @db.VarChar(40)
+
+  @@index([conta_id])
+  @@map("anexos_contas_pagar")
+}
+
+// Arquivos PDF anexados aos lançamentos do extrato (recibos, boletos pagos, comprovantes...)
+model AnexoLancamento {
+  id            String @id @db.VarChar(64)
+  lancamento_id String @db.VarChar(64)
+  tipo          String @default("outro") @db.VarChar(30)
+  nome          String @db.VarChar(255)
+  tamanho       Int
+  conteudo      Bytes  @db.LongBlob
+  criado_em     String @db.VarChar(40)
+
+  @@index([lancamento_id])
+  @@map("anexos_lancamentos")
+}
+
+// ---------------- Fiscal (notas emitidas contra o CNPJ) ----------------
+
+// Certificado digital A1 e controle da busca na SEFAZ / Ambiente Nacional da NFS-e
+model ConfigFiscal {
+  id              String  @id @db.VarChar(20)
+  pfx             Bytes?  @db.MediumBlob
+  senha_cifrada   String? @db.Text
+  cnpj            String? @db.VarChar(14)
+  titular         String? @db.VarChar(255)
+  validade        String? @db.VarChar(40)
+  uf              String  @default("SP") @db.VarChar(2)
+  ult_nsu_nfe     String  @default("000000000000000") @db.VarChar(15)
+  max_nsu_nfe     String  @default("000000000000000") @db.VarChar(15)
+  proxima_nfe     String? @db.VarChar(40)
+  sinc_nfe_em     String? @db.VarChar(40)
+  msg_nfe         String? @db.Text
+  ult_nsu_nfse    Int     @default(0)
+  proxima_nfse    String? @db.VarChar(40)
+  sinc_nfse_em    String? @db.VarChar(40)
+  msg_nfse        String? @db.Text
+
+  @@map("config_fiscal")
+}
+
+// Notas recebidas (NF-e e NFS-e) emitidas contra o CNPJ da empresa
+model DocFiscal {
+  id             String  @id @db.VarChar(64)
+  tipo           String  @db.VarChar(10)
+  chave          String  @unique @db.VarChar(60)
+  nsu            String  @default("") @db.VarChar(20)
+  emitente_cnpj  String  @default("") @db.VarChar(14)
+  emitente_nome  String  @default("") @db.VarChar(255)
+  numero         String  @default("") @db.VarChar(20)
+  serie          String  @default("") @db.VarChar(10)
+  data_emissao   String  @default("") @db.VarChar(10)
+  valor          Float   @default(0)
+  situacao       String  @default("autorizada") @db.VarChar(20)
+  resumo         Boolean @default(true)
+  xml            String? @db.LongText
+  manifestacao   String? @db.VarChar(30)
+  manifestado_em String? @db.VarChar(40)
+  descricao      String  @default("") @db.VarChar(500)
+  criado_em      String  @db.VarChar(40)
+  atualizado_em  String  @db.VarChar(40)
+
+  @@index([tipo, data_emissao])
+  @@map("docs_fiscais")
+}
+
+// Notas do Fiscal (NF-e / NFS-e recebidas) ligadas a um pagamento do extrato
+model LancamentoDocFiscal {
+  id            Int    @id @default(autoincrement())
+  lancamento_id String @db.VarChar(64)
+  doc_id        String @db.VarChar(64)
+  valor         Float
+
+  @@unique([lancamento_id, doc_id])
+  @@index([doc_id])
+  @@map("lancamento_docs_fiscais")
+}
+
+// Boletos emitidos contra o CNPJ (duplicatas das NF-e recebidas + lista do DDA importada do banco)
+model Boleto {
+  id                String  @id @db.VarChar(64)
+  chave_unica       String  @unique @db.VarChar(120)
+  origem            String  @db.VarChar(10)
+  doc_fiscal_id     String? @db.VarChar(64)
+  numero_nf         String  @default("") @db.VarChar(20)
+  parcela           String  @default("") @db.VarChar(30)
+  beneficiario      String  @default("") @db.VarChar(255)
+  beneficiario_cnpj String  @default("") @db.VarChar(14)
+  vencimento        String? @db.VarChar(10)
+  valor             Float   @default(0)
+  linha_digitavel   String  @default("") @db.VarChar(60)
+  banco             String  @default("") @db.VarChar(60)
+  forma             String  @default("") @db.VarChar(30)
+  status            String  @default("pendente") @db.VarChar(20)
+  conta_pagar_id    String? @db.VarChar(64)
+  observacao        String  @default("") @db.VarChar(500)
+  criado_em         String  @db.VarChar(40)
+
+  @@index([vencimento])
+  @@index([status])
+  @@map("boletos")
+}
+
+// ---------- Produção: estoque de vasos impressos (separado do estoque de insumos) ----------
+model ProdModelo {
+  id        String  @id @db.VarChar(64)
+  nome      String  @unique @db.VarChar(120)
+  ativo     Boolean @default(true)
+  criado_em String  @db.VarChar(40)
+
+  @@map("prod_modelos")
+}
+
+model ProdCor {
+  id        String  @id @db.VarChar(64)
+  nome      String  @unique @db.VarChar(60)
+  hex       String  @default("") @db.VarChar(9)
+  ativo     Boolean @default(true)
+  criado_em String  @db.VarChar(40)
+
+  @@map("prod_cores")
+}
+
+model ProdImpressora {
+  id        String  @id @db.VarChar(64)
+  nome      String  @unique @db.VarChar(60)
+  ativa     Boolean @default(true)
+  criado_em String  @db.VarChar(40)
+
+  @@map("prod_impressoras")
+}
+
+model ProdMovimento {
+  id            String  @id @db.VarChar(64)
+  tipo          String  @db.VarChar(10)
+  data          String  @db.VarChar(10)
+  modelo_id     String  @db.VarChar(64)
+  cor_id        String  @db.VarChar(64)
+  quantidade    Int
+  motivo        String  @default("") @db.VarChar(20)
+  impressora_id String? @db.VarChar(64)
+  responsavel   String  @default("") @db.VarChar(80)
+  observacao    String  @default("") @db.VarChar(500)
+  lote          String  @db.VarChar(64)
+  criado_em     String  @db.VarChar(40)
+
+  @@index([data])
+  @@index([modelo_id, cor_id])
+  @@map("prod_movimentos")
+}
+
+// ---------- Receita de vendas: NF-e de venda e de devolução emitidas pela empresa (XML exportado da UpSeller) ----------
+model NotaVenda {
+  id                 String  @id @db.VarChar(64)
+  chave              String  @unique @db.VarChar(44)
+  numero             String  @db.VarChar(20)
+  serie              String  @default("") @db.VarChar(10)
+  data_emissao       String  @db.VarChar(10)
+  tipo               String  @db.VarChar(12)
+  natureza           String  @default("") @db.VarChar(120)
+  finalidade         String  @default("") @db.VarChar(2)
+  entrada_saida      String  @default("") @db.VarChar(1)
+  cliente_nome       String  @default("") @db.VarChar(255)
+  cliente_doc        String  @default("") @db.VarChar(14)
+  uf                 String  @default("") @db.VarChar(2)
+  cidade             String  @default("") @db.VarChar(80)
+  valor_total        Float   @default(0)
+  valor_produtos     Float   @default(0)
+  frete              Float   @default(0)
+  desconto           Float   @default(0)
+  impostos           Float   @default(0)
+  intermediador_cnpj String  @default("") @db.VarChar(14)
+  pagamento_cnpj     String  @default("") @db.VarChar(14)
+  canal_cnpj         String  @default("") @db.VarChar(14)
+  canal_origem       String  @default("") @db.VarChar(10)
+  pedido             String  @default("") @db.VarChar(80)
+  chave_referenciada String  @default("") @db.VarChar(44)
+  qtd_itens          Float   @default(0)
+  situacao           String  @default("autorizada") @db.VarChar(20)
+  // estoque: "" = ainda não processada; baixada; revertida; devolvida; sem_retorno
+  estoque_status     String  @default("") @db.VarChar(15)
+  xml                String  @db.LongText
+  criado_em          String  @db.VarChar(40)
+
+  itens NotaVendaItem[]
+
+  @@index([data_emissao])
+  @@index([tipo, data_emissao])
+  @@map("notas_venda")
+}
+
+model NotaVendaItem {
+  id          String    @id @db.VarChar(64)
+  nota_id     String    @db.VarChar(64)
+  nota        NotaVenda @relation(fields: [nota_id], references: [id], onDelete: Cascade)
+  codigo      String    @default("") @db.VarChar(60)
+  descricao   String    @default("") @db.VarChar(255)
+  ncm         String    @default("") @db.VarChar(10)
+  cfop        String    @default("") @db.VarChar(4)
+  quantidade  Float     @default(0)
+  valor_total Float     @default(0)
+
+  @@index([nota_id])
+  @@map("notas_venda_itens")
+}
+
+model CanalVenda {
+  cnpj String @id @db.VarChar(14)
+  nome String @db.VarChar(60)
+
+  @@map("canais_venda")
+}
+
+// cancelamentos que chegaram antes da nota
+model CancelamentoVenda {
+  chave     String @id @db.VarChar(44)
+  criado_em String @db.VarChar(40)
+
+  @@map("cancelamentos_venda")
+}
+
+// SKU (código do produto na nota de venda) -> produto com ficha técnica
+model ProdutoSku {
+  codigo     String @id @db.VarChar(60)
+  produto_id String @db.VarChar(64)
+  criado_em  String @db.VarChar(40)
+
+  @@index([produto_id])
+  @@map("produtos_skus")
+}
+
+// Extrato bancário em PDF, por conta e mês
+model ExtratoPdf {
+  id          String @id @db.VarChar(64)
+  conta_id    String @db.VarChar(64)
+  competencia String @db.VarChar(7)
+  nome        String @db.VarChar(255)
+  tamanho     Int
+  conteudo    Bytes  @db.LongBlob
+  criado_em   String @db.VarChar(40)
+
+  @@index([conta_id, competencia])
+  @@index([competencia])
+  @@map("extratos_pdf")
+}
+
+// ---------- Contabilidade gerencial (Simples Nacional / ITG 1000) ----------
+// categoria do financeiro -> conta contábil escolhida pelo usuário (quando não, o sistema sugere)
+model ContabilMapa {
+  categoria_id String @id @db.VarChar(64)
+  conta        String @db.VarChar(40)
+
+  @@map("contabil_mapa")
+}
+
+// saldos de abertura e imobilizado anterior ao início da contabilidade
+model ContabilAbertura {
+  id             String  @id @db.VarChar(64)
+  tipo           String  @db.VarChar(15)
+  conta          String  @db.VarChar(40)
+  descricao      String  @db.VarChar(255)
+  valor          Float
+  data_aquisicao String? @db.VarChar(10)
+  vida_util_anos Float?
+  criado_em      String  @db.VarChar(40)
+
+  @@map("contabil_abertura")
+}
+
+// Ativo imobilizado (CPC 27): bens identificados nos pagamentos do extrato/cartão classificados como imobilizado, ou cadastrados à mão
+model AtivoImobilizado {
+  id                String   @id @db.VarChar(64)
+  descricao         String   @db.VarChar(255)
+  conta             String   @db.VarChar(20)
+  valor             Float
+  data_aquisicao    String   @db.VarChar(10)
+  vida_util_anos    Float
+  valor_residual    Float    @default(0)
+  fornecedor        String   @default("") @db.VarChar(255)
+  nota_fiscal       String   @default("") @db.VarChar(60)
+  numero_patrimonio String   @default("") @db.VarChar(40)
+  localizacao       String   @default("") @db.VarChar(120)
+  observacao        String   @default("") @db.VarChar(500)
+  // banco | cartao | manual
+  origem            String   @db.VarChar(10)
+  origem_id         String?  @unique @db.VarChar(200)
+  origem_descricao  String   @default("") @db.VarChar(255)
+  // veio do Importar XML (nota fiscal de compra): chave da NF e identificador original do item
+  nf_chave          String?  @db.VarChar(60)
+  nf_origem_id      String?  @db.VarChar(200)
+  // manual: abertura (já era da empresa) | socio (pago pelo sócio) | fornecedor (a pagar)
+  contrapartida     String   @default("abertura") @db.VarChar(12)
+  editado           Boolean  @default(false)
+  situacao          String   @default("ativo") @db.VarChar(10)
+  data_baixa        String?  @db.VarChar(10)
+  motivo_baixa      String   @default("") @db.VarChar(30)
+  valor_baixa       Float?
+  criado_em         String   @db.VarChar(40)
+
+  @@map("ativos_imobilizados")
+}
+
+// Notas fiscais e documentos (PDF, XML ou imagem) anexados a um bem do imobilizado
+model AnexoImobilizado {
+  id        String @id @db.VarChar(64)
+  ativo_id  String @db.VarChar(64)
+  tipo      String @default("nota") @db.VarChar(30)
+  nome      String @db.VarChar(255)
+  mime      String @default("application/pdf") @db.VarChar(100)
+  tamanho   Int
+  conteudo  Bytes  @db.LongBlob
+  criado_em String @db.VarChar(40)
+
+  @@index([ativo_id])
+  @@map("anexos_imobilizado")
+}

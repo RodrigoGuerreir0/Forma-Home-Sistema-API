@@ -1,0 +1,12 @@
+node_modules
+dist
+*.tsbuildinfo
+# segredos: nunca vão para o GitHub
+.env
+.env.*
+!.env.example
+.segredo-local
+*.pfx
+*.p12
+*.pem
+*.key

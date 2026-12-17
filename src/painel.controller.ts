@@ -1,0 +1,131 @@
+import { Controller, Get, Query } from '@nestjs/common';
+import { PrismaService } from './prisma.service';
+import { EstoqueService } from './estoque/estoque.service';
+import { FinanceiroService } from './financeiro/financeiro.service';
+import { ContasPagarController } from './contas-pagar/contas-pagar.controller';
+import { competencia, diasNoMes, hoje, isoData, parseData, round, soma, somarDias, somarMeses } from './common/util';
+
+/** Dados do Dashboard: saldos, fluxo de caixa, contas a pagar, despesas, estoque e pendências. */
+@Controller('api/painel')
+export class PainelController {
+  constructor(private readonly db: PrismaService, private readonly estoque: EstoqueService, private readonly fin: FinanceiroService) {}
+
+  @Get()
+  async painel(@Query('mes') mesQ?: string) {
+    const h = hoje();
+    const mes = /^\d{4}-\d{2}$/.test(mesQ || '') ? mesQ : h.slice(0, 7);
+    const [ano, m] = mes.split('-').map(Number);
+    const iniMes = `${mes}-01`;
+    const fimMes = `${mes}-${String(diasNoMes(ano, m)).padStart(2, '0')}`;
+
+    // ---------- bancos ----------
+    const contas = await this.fin.contasComSaldo();
+    const saldoInicial = soma(contas.map((c) => c.saldo_inicial));
+    const saldoTotal = soma(contas.map((c) => c.saldo));
+    const lancs = await this.db.lancamento.findMany({ select: { data: true, valor: true, categoria_id: true, transf_par_id: true } });
+    const porDia: Record<string, number> = {};
+    for (const l of lancs) porDia[l.data] = (porDia[l.data] || 0) + l.valor;
+    const inicioSerie = isoData(somarDias(parseData(h), -89));
+    let acumulado = saldoInicial + soma(Object.entries(porDia).filter(([d]) => d < inicioSerie).map(([, v]) => v));
+    const saldoDiario: { data: string; saldo: number }[] = [];
+    for (let i = 0; i < 90; i++) {
+      const d = isoData(somarDias(parseData(inicioSerie), i));
+      acumulado += porDia[d] || 0;
+      saldoDiario.push({ data: d, saldo: round(acumulado) });
+    }
+
+    // movimentos entre contas da própria empresa (aplicação, resgate, transferência) não são entrada nem saída de verdade
+    const cats = Object.fromEntries((await this.db.categoria.findMany()).map((c) => [c.id, c.nome]));
+    const INTERNO = /aplica[cç][aã]o|aplic\b|resgate|transfer[eê]ncia/i;
+    const interno = (l: any) => !!l.transf_par_id || (l.categoria_id && INTERNO.test(cats[l.categoria_id] || ''));
+
+    // ---------- fluxo de caixa (6 meses até o mês escolhido) ----------
+    const fluxo = [];
+    for (let k = 5; k >= 0; k--) {
+      const [a, mm] = somarMeses(ano, m, -k);
+      const comp = competencia(a, mm);
+      const doMes = lancs.filter((l) => !interno(l) && l.data.startsWith(comp));
+      const entradas = soma(doMes.filter((l) => l.valor > 0).map((l) => l.valor));
+      const saidas = -soma(doMes.filter((l) => l.valor < 0).map((l) => l.valor));
+      fluxo.push({ mes: comp, entradas: round(entradas), saidas: round(saidas), resultado: round(entradas - saidas) });
+    }
+    const atual = fluxo[fluxo.length - 1];
+
+    // ---------- despesas por categoria no mês ----------
+    const porCat: Record<string, number> = {};
+    for (const l of lancs) {
+      if (interno(l) || l.valor >= 0 || l.data < iniMes || l.data > fimMes) continue;
+      const nome = (l.categoria_id && cats[l.categoria_id]) || 'Sem categoria';
+      porCat[nome] = (porCat[nome] || 0) - l.valor;
+    }
+    const ordenadas = Object.entries(porCat).sort((a, b) => b[1] - a[1]);
+    const despesas = ordenadas.slice(0, 7).map(([nome, valor]) => ({ nome, valor: round(valor) }));
+    if (ordenadas.length > 7) despesas.push({ nome: `Outras (${ordenadas.length - 7})`, valor: round(soma(ordenadas.slice(7).map(([, v]) => v))) });
+
+    // ---------- contas a pagar ----------
+    const cp = new ContasPagarController(this.db);
+    const abertas: any[] = await cp.listar('abertas');
+    const resumoCp = await cp.resumo();
+    const sete = isoData(somarDias(parseData(h), 7));
+    const enxuto = (c: any) => ({ id: c.id, descricao: c.descricao, fornecedor: c.fornecedor, vencimento: c.vencimento, valor: c.valor, origem: c.origem, situacao: c.situacao });
+    const vencidas = abertas.filter((c) => c.vencimento < h);
+    const proximas = abertas.filter((c) => c.vencimento >= h && c.vencimento <= sete);
+
+    // projeção: saldo de todas as contas (com aplicações) menos as contas a pagar dos próximos 30 dias
+    const saldoCorrente = soma(contas.filter((c) => c.tipo !== 'aplicacao').map((c) => c.saldo));
+    const projecao: { data: string; saldo: number }[] = [];
+    let p = saldoTotal - soma(vencidas.map((c) => c.valor));
+    for (let i = 0; i <= 30; i++) {
+      const d = isoData(somarDias(parseData(h), i));
+      p -= soma(abertas.filter((c) => c.vencimento === d).map((c) => c.valor));
+      projecao.push({ data: d, saldo: round(p) });
+    }
+
+    // ---------- estoque ----------
+    const insumos = await this.db.insumo.findMany();
+    const valorGrupo = (g: string) => round(soma(insumos.filter((i) => (i.grupo || 'producao') === g).map((i) => i.estoque_atual * i.custo_medio)));
+    const [cmv, perdas, consumo] = await this.estoque.cmvEPerdas(iniMes, fimMes);
+    const cmvMeses = [];
+    for (let k = 5; k >= 0; k--) {
+      const [a, mm] = somarMeses(ano, m, -k);
+      const comp = competencia(a, mm);
+      const [c, pe, co] = await this.estoque.cmvEPerdas(`${comp}-01`, `${comp}-${String(diasNoMes(a, mm)).padStart(2, '0')}`);
+      cmvMeses.push({ mes: comp, cmv: round(c), perdas: round(pe), consumo: round(co) });
+    }
+    const abaixo = insumos.filter((i) => i.estoque_atual < i.estoque_minimo).map((i) => ({ id: i.id, nome: i.nome, estoque: i.estoque_atual, minimo: i.estoque_minimo, unidade: i.unidade_consumo_nome || i.unidade }));
+
+    // ---------- pendências ----------
+    const semId = await this.db.lancamento.count({ where: { valor: { lt: 0 }, categoria_id: null, vinculos: { none: {} }, transf_par_id: null } });
+    const chavesEstoque = new Set((await this.db.notaCompra.findMany({ select: { chave_acesso: true } })).map((n) => n.chave_acesso));
+    const nfes = await this.db.docFiscal.findMany({ where: { tipo: 'nfe', situacao: 'autorizada' }, select: { chave: true, resumo: true } });
+    const cfg = await this.db.configFiscal.findUnique({ where: { id: 'principal' } });
+
+    return {
+      mes, hoje: h,
+      bancos: {
+        saldo_total: round(saldoTotal), saldo_corrente: round(saldoCorrente),
+        contas: contas.map((c) => ({ id: c.id, nome: c.nome, banco: c.banco, tipo: c.tipo, saldo: round(c.saldo) })).sort((a, b) => b.saldo - a.saldo),
+        saldo_diario: saldoDiario,
+      },
+      mes_atual: atual,
+      fluxo,
+      despesas,
+      contas_pagar: {
+        ...resumoCp,
+        vencidas: vencidas.map(enxuto), proximos_7_dias: proximas.map(enxuto),
+        total_7_dias: round(soma(proximas.map((c) => c.valor))),
+        projecao,
+      },
+      estoque: {
+        valor_producao: valorGrupo('producao'), valor_consumo: valorGrupo('uso_consumo'),
+        cmv: round(cmv), perdas: round(perdas), consumo: round(consumo), por_mes: cmvMeses, abaixo_minimo: abaixo,
+      },
+      pendencias: {
+        pagamentos_sem_identificacao: semId,
+        nfe_sem_entrada: nfes.filter((n) => !n.resumo && !chavesEstoque.has(n.chave)).length,
+        nfe_so_resumo: nfes.filter((n) => n.resumo && !chavesEstoque.has(n.chave)).length,
+        certificado_dias: cfg?.pfx && cfg?.validade ? Math.floor((new Date(cfg.validade).getTime() - Date.now()) / 86400000) : null,
+      },
+    };
+  }
+}
