@@ -565,8 +565,9 @@ model ProdImpressora {
   nome      String  @unique @db.VarChar(60)
   ativa     Boolean @default(true)
   criado_em String  @db.VarChar(40)
-  // vínculo com a máquina na integração (número de série da Bambu Lab)
-  serial    String? @unique @db.VarChar(64)
+  // vínculo com a máquina na integração (número de série da Bambu Lab). Um serial por máquina é garantido no código:
+  // @unique numa tabela que já existe faz o prisma db push do start parar pedindo --accept-data-loss.
+  serial    String? @db.VarChar(64)
   // último estado recebido da integração (painel de impressoras)
   estado          String? @db.VarChar(20) // imprimindo | ociosa | pausada | falha | offline
   trabalho_atual  String? @db.VarChar(255)
@@ -574,6 +575,7 @@ model ProdImpressora {
   restante_min    Int?
   estado_em       String? @db.VarChar(40)
 
+  @@index([serial])
   @@map("prod_impressoras")
 }
 
