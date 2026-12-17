@@ -2,6 +2,7 @@ import { Body, Controller, Get, Headers, Param, Post, Put, Query } from '@nestjs
 import { timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { PrismaService } from '../prisma.service';
+import { Publico } from '../auth/auth.guard';
 import { TZ, agora, erro, hoje, novoId, validar } from '../common/util';
 
 /**
@@ -140,6 +141,8 @@ export class ImpressoesController {
   }
 
   // ---------- entrada de dados do conector ----------
+  // o conector não tem login: se identifica pelo INTEGRACAO_TOKEN
+  @Publico()
   @Post('integracao/receber')
   async receber(@Headers('x-integracao-token') token: string | undefined, @Body() body: unknown) {
     if (!process.env.INTEGRACAO_TOKEN) throw erro(503, 'Integração com as impressoras não configurada (defina INTEGRACAO_TOKEN na API).');

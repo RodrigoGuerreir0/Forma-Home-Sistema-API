@@ -800,3 +800,27 @@ model AnexoImobilizado {
   @@index([ativo_id])
   @@map("anexos_imobilizado")
 }
+
+// ---------- Acesso ao sistema ----------
+// papel: "admin" (cria e altera usuários) ou "usuario"
+model Usuario {
+  id         String @id @db.VarChar(64)
+  nome       String @db.VarChar(120)
+  email      String @unique @db.VarChar(190)
+  senha_hash String @db.VarChar(255) // scrypt: "scrypt$<sal>$<hash>" (a senha nunca é guardada)
+  papel      String @default("usuario") @db.VarChar(10)
+  criado_em  String @db.VarChar(40)
+
+  @@map("usuarios")
+}
+
+// Sessão aberta no login. O id é o SHA-256 do token que fica no cookie (o token em si não é guardado).
+model Sessao {
+  id         String @id @db.VarChar(64)
+  usuario_id String @db.VarChar(64)
+  expira_em  String @db.VarChar(40)
+  criado_em  String @db.VarChar(40)
+
+  @@index([usuario_id])
+  @@map("sessoes")
+}
