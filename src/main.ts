@@ -15,8 +15,9 @@ async function bootstrap() {
   app.enableCors({ origin: true });
   app.enableShutdownHooks();
   const porta = Number(process.env.PORT) || 3001;
-  // no computador: só local; no servidor (NODE_ENV=production, ex.: Nixpacks) escuta em todas as interfaces
-  const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+  // no servidor escuta em todas as interfaces (0.0.0.0); no computador o INICIAR define HOST=127.0.0.1
+  const host = process.env.HOST || '0.0.0.0';
+  console.log(`API escutando em ${host}:${porta}`);
   await app.listen(porta, host);
   console.log(`API rodando em http://localhost:${porta}/api`);
 }
