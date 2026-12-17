@@ -32,6 +32,8 @@ export function registrar(texto: string) {
 
 // ---------- senha do certificado guardada cifrada ----------
 function chaveLocal(): Buffer {
+  // no servidor: variável de ambiente SEGREDO_LOCAL (mesmo conteúdo do arquivo .segredo-local daqui)
+  if (process.env.SEGREDO_LOCAL && /^[0-9a-f]{64}$/i.test(process.env.SEGREDO_LOCAL.trim())) return Buffer.from(process.env.SEGREDO_LOCAL.trim(), 'hex');
   const arq = join(process.cwd(), '.segredo-local');
   if (!existsSync(arq)) writeFileSync(arq, randomBytes(32).toString('hex'));
   return Buffer.from(readFileSync(arq, 'utf-8').trim(), 'hex');
