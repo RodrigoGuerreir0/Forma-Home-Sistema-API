@@ -565,8 +565,55 @@ model ProdImpressora {
   nome      String  @unique @db.VarChar(60)
   ativa     Boolean @default(true)
   criado_em String  @db.VarChar(40)
+  // vínculo com a máquina na integração (número de série da Bambu Lab)
+  serial    String? @unique @db.VarChar(64)
+  // último estado recebido da integração (painel de impressoras)
+  estado          String? @db.VarChar(20) // imprimindo | ociosa | pausada | falha | offline
+  trabalho_atual  String? @db.VarChar(255)
+  progresso       Int?
+  restante_min    Int?
+  estado_em       String? @db.VarChar(40)
 
   @@map("prod_impressoras")
+}
+
+// Impressão recebida da integração com as impressoras (nuvem Bambu, serviço intermediário ou rede local).
+// Cada impressão concluída vira um lançamento de produção: na hora, se houver regra para o arquivo, ou depois de confirmada.
+model ProdImpressao {
+  id            String  @id @db.VarChar(64)
+  origem        String  @db.VarChar(20)
+  id_externo    String  @db.VarChar(80)
+  serial        String  @default("") @db.VarChar(64)
+  impressora_id String? @db.VarChar(64)
+  titulo        String  @db.VarChar(255)
+  inicio        String  @db.VarChar(40)
+  fim           String? @db.VarChar(40)
+  data          String  @db.VarChar(10) // dia (Brasília) em que terminou, ou começou se ainda imprime
+  status        String  @db.VarChar(12) // imprimindo | concluida | falhou | cancelada
+  duracao_seg   Int?
+  peso_g        Float   @default(0)
+  filamentos    Json // [{ material, cor_hex, gramas }]
+  situacao      String  @default("aguardando") @db.VarChar(12) // aguardando | pendente | lancada | ignorada | perda
+  lote          String? @db.VarChar(64) // lote do lançamento de produção gerado
+  criado_em     String  @db.VarChar(40)
+  atualizado_em String  @db.VarChar(40)
+
+  @@unique([origem, id_externo])
+  @@index([data])
+  @@index([situacao])
+  @@map("prod_impressoes")
+}
+
+// "Este arquivo de impressão = N vasos deste modelo": usada para lançar sozinho as próximas impressões do mesmo arquivo.
+model ProdRegraImpressao {
+  id         String  @id @db.VarChar(64)
+  titulo     String  @unique @db.VarChar(255) // título normalizado (minúsculas, sem espaços extras)
+  modelo_id  String  @db.VarChar(64)
+  cor_id     String? @db.VarChar(64) // vazio = descobre pela cor do filamento
+  quantidade Int
+  criado_em  String  @db.VarChar(40)
+
+  @@map("prod_regras_impressao")
 }
 
 model ProdMovimento {

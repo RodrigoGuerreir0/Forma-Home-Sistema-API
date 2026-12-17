@@ -13,6 +13,7 @@ import { FiscalController } from './fiscal/fiscal.controller';
 import { PainelController } from './painel.controller';
 import { BoletosController } from './boletos/boletos.controller';
 import { ProducaoController } from './producao/producao.controller';
+import { ImpressoesController } from './producao/impressoes.controller';
 import { VendasController } from './vendas/vendas.controller';
 import { EstoqueVendasController, EstoqueVendasService } from './estoque/estoque-vendas';
 import { RelatoriosController } from './estoque/relatorios';
@@ -22,7 +23,7 @@ import { ImobilizadoController } from './contabil/imobilizado';
 
 @Module({
   imports: [PrismaModule],
-  controllers: [SaudeController, EstoqueController, CartaoExtratoController, CartoesController, ContasPagarController, FinanceiroController, ImportacaoController, FiscalController, PainelController, BoletosController, ProducaoController, VendasController, EstoqueVendasController, RelatoriosController, ExtratosPdfController, ImobilizadoController, ContabilController],
+  controllers: [SaudeController, EstoqueController, CartaoExtratoController, CartoesController, ContasPagarController, FinanceiroController, ImportacaoController, FiscalController, PainelController, BoletosController, ProducaoController, ImpressoesController, VendasController, EstoqueVendasController, RelatoriosController, ExtratosPdfController, ImobilizadoController, ContabilController],
   providers: [EstoqueService, FinanceiroService, EstoqueVendasService],
 })
 export class AppModule {}

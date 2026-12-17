@@ -266,6 +266,10 @@ export class ProducaoController {
       if (s - m.quantidade < 0) throw erro(400, `Não dá para apagar: o saldo ficaria negativo (hoje há ${s} e esta produção tem ${m.quantidade}). Apague antes as baixas desses vasos.`);
     }
     await this.db.prodMovimento.delete({ where: { id } });
+    // produção que veio de uma impressão: sem lançamento, a impressão volta a ficar pendente
+    if (m.tipo === 'entrada' && !(await this.db.prodMovimento.count({ where: { lote: m.lote } }))) {
+      await this.db.prodImpressao.updateMany({ where: { lote: m.lote }, data: { situacao: 'pendente', lote: null } });
+    }
     return { ok: true };
   }
 }
