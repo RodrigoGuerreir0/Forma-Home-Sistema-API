@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, Req } from '@nestjs/common';
 import { PrismaService } from './prisma.service';
 import { EstoqueService } from './estoque/estoque.service';
 import { FinanceiroService } from './financeiro/financeiro.service';
@@ -11,7 +11,7 @@ export class PainelController {
   constructor(private readonly db: PrismaService, private readonly estoque: EstoqueService, private readonly fin: FinanceiroService) {}
 
   @Get()
-  async painel(@Query('mes') mesQ?: string) {
+  async painel(@Req() req: any, @Query('mes') mesQ?: string) {
     const h = hoje();
     const mes = /^\d{4}-\d{2}$/.test(mesQ || '') ? mesQ : h.slice(0, 7);
     const [ano, m] = mes.split('-').map(Number);
@@ -100,7 +100,7 @@ export class PainelController {
     const nfes = await this.db.docFiscal.findMany({ where: { tipo: 'nfe', situacao: 'autorizada' }, select: { chave: true, resumo: true } });
     const cfg = await this.db.configFiscal.findUnique({ where: { id: 'principal' } });
 
-    return {
+    const resposta = {
       mes, hoje: h,
       bancos: {
         saldo_total: round(saldoTotal), saldo_corrente: round(saldoCorrente),
@@ -127,5 +127,34 @@ export class PainelController {
         certificado_dias: cfg?.pfx && cfg?.validade ? Math.floor((new Date(cfg.validade).getTime() - Date.now()) / 86400000) : null,
       },
     };
+    return recortarPorPermissao(resposta, req.usuario?.permissoes || []);
   }
+}
+
+/**
+ * O Dashboard junta números de várias áreas: cada bloco só vai para quem tem acesso à aba de onde ele vem.
+ * Bloco sem acesso volta como null (a tela esconde o quadro). Administrador tem todas as permissões.
+ */
+export function recortarPorPermissao(r: any, permissoes: string[]) {
+  const tem = (k: string) => permissoes.includes(k);
+  const financeiro = tem('financeiro.visao-geral');
+  return {
+    mes: r.mes, hoje: r.hoje,
+    bancos: financeiro ? r.bancos : null,
+    mes_atual: financeiro ? r.mes_atual : null,
+    fluxo: financeiro ? r.fluxo : null,
+    despesas: financeiro ? r.despesas : null,
+    // a projeção parte do saldo dos bancos: só com as duas permissões
+    contas_pagar: tem('financeiro.contas-pagar') ? { ...r.contas_pagar, projecao: financeiro ? r.contas_pagar.projecao : null } : null,
+    estoque: {
+      ...(tem('movimentacoes.cmv') ? { valor_producao: r.estoque.valor_producao, valor_consumo: r.estoque.valor_consumo, cmv: r.estoque.cmv, perdas: r.estoque.perdas, consumo: r.estoque.consumo, por_mes: r.estoque.por_mes } : {}),
+      abaixo_minimo: tem('insumos') ? r.estoque.abaixo_minimo : null,
+    },
+    pendencias: {
+      pagamentos_sem_identificacao: tem('financeiro.lancamentos') ? r.pendencias.pagamentos_sem_identificacao : null,
+      nfe_sem_entrada: tem('fiscal.notas') ? r.pendencias.nfe_sem_entrada : null,
+      nfe_so_resumo: tem('fiscal.notas') ? r.pendencias.nfe_so_resumo : null,
+      certificado_dias: tem('fiscal.certificado') ? r.pendencias.certificado_dias : null,
+    },
+  };
 }

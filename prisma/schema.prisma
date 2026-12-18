@@ -811,6 +811,7 @@ model Usuario {
   email      String @unique @db.VarChar(190)
   senha_hash String @db.VarChar(255) // scrypt: "scrypt$<sal>$<hash>" (a senha nunca é guardada)
   papel      String @default("usuario") @db.VarChar(10)
+  permissoes String? @db.Text // abas liberadas, em JSON (["financeiro.lancamentos", ...]); administrador vê tudo
   criado_em  String @db.VarChar(40)
 
   @@map("usuarios")

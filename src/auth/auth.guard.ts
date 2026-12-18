@@ -1,8 +1,10 @@
-import { CanActivate, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, RequestMethod, SetMetadata } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma.service';
 import { erro } from '../common/util';
 import { idDoToken } from './senha';
+import { permissoesDoUsuario, rotaLiberada } from './permissoes';
 
 export const COOKIE = 'fh_sessao';
 export const DIAS_SESSAO = 30;
@@ -22,9 +24,19 @@ export function lerCookie(req: any, nome: string): string | null {
   return null;
 }
 
+/** "GET /api/fin/cartoes/:id/extrato": a rota como está declarada no controller (não o endereço pedido). */
+export function chaveDaRota(ctx: ExecutionContext): string {
+  const junta = (p: any) => (Array.isArray(p) ? p[0] : p) || '';
+  const caminho = ('/' + [junta(Reflect.getMetadata(PATH_METADATA, ctx.getClass())), junta(Reflect.getMetadata(PATH_METADATA, ctx.getHandler()))]
+    .filter((x) => x && x !== '/').join('/')).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
+  const metodo = RequestMethod[Reflect.getMetadata(METHOD_METADATA, ctx.getHandler()) ?? RequestMethod.GET];
+  return `${metodo} ${caminho}`;
+}
+
 /**
  * Exige login em toda a API. A sessão vem do cookie httpOnly "fh_sessao".
- * Deixa o usuário em req.usuario = { id, nome, email, papel }.
+ * Deixa o usuário em req.usuario = { id, nome, email, papel, permissoes }.
+ * Fora o administrador, só passa quem tem uma das abas que a tabela ROTAS (permissoes.ts) liga à rota.
  */
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -41,11 +53,15 @@ export class AuthGuard implements CanActivate {
     if (!sessao || sessao.expira_em < new Date().toISOString()) throw erro(401, 'Sua sessão expirou. Entre de novo.');
     const u = await db.usuario.findUnique({ where: { id: sessao.usuario_id } });
     if (!u) throw erro(401, 'Usuário não encontrado. Entre de novo.');
-    req.usuario = { id: u.id, nome: u.nome, email: u.email, papel: u.papel };
+    const permissoes = permissoesDoUsuario(u);
+    req.usuario = { id: u.id, nome: u.nome, email: u.email, papel: u.papel, permissoes };
     req.sessaoId = sessao.id;
     if (this.reflector.getAllAndOverride<boolean>('soAdmin', alvo) && u.papel !== 'admin') {
       throw erro(403, 'Só administradores podem fazer isso.');
     }
+    if (u.papel === 'admin') return true;
+    // usuário comum: a permissão é conferida a cada pedido, então mudar o acesso vale na hora
+    if (!rotaLiberada(chaveDaRota(ctx), permissoes)) throw erro(403, 'Você não tem acesso a esta área.');
     return true;
   }
 }
