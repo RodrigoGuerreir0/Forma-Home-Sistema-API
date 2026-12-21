@@ -4,7 +4,7 @@ import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma.service';
 import { erro } from '../common/util';
 import { idDoToken } from './senha';
-import { permissoesDoUsuario, rotaLiberada } from './permissoes';
+import { acessoDoUsuario, rotaLiberada } from './permissoes';
 
 export const COOKIE = 'fh_sessao';
 export const DIAS_SESSAO = 30;
@@ -35,8 +35,9 @@ export function chaveDaRota(ctx: ExecutionContext): string {
 
 /**
  * Exige login em toda a API. A sessão vem do cookie httpOnly "fh_sessao".
- * Deixa o usuário em req.usuario = { id, nome, email, papel, permissoes }.
- * Fora o administrador, só passa quem tem uma das abas que a tabela ROTAS (permissoes.ts) liga à rota.
+ * Deixa o usuário em req.usuario = { id, nome, email, papel, permissoes (abas que vê), edicao (abas que edita) }.
+ * Fora o administrador, só passa quem tem uma das abas que a tabela ROTAS (permissoes.ts) liga à rota:
+ * para consultar (GET) basta ver a aba; para alterar (POST, PUT, PATCH, DELETE) é preciso poder editá-la.
  */
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -53,15 +54,22 @@ export class AuthGuard implements CanActivate {
     if (!sessao || sessao.expira_em < new Date().toISOString()) throw erro(401, 'Sua sessão expirou. Entre de novo.');
     const u = await db.usuario.findUnique({ where: { id: sessao.usuario_id } });
     if (!u) throw erro(401, 'Usuário não encontrado. Entre de novo.');
-    const permissoes = permissoesDoUsuario(u);
-    req.usuario = { id: u.id, nome: u.nome, email: u.email, papel: u.papel, permissoes };
+    const acesso = acessoDoUsuario(u);
+    req.usuario = { id: u.id, nome: u.nome, email: u.email, papel: u.papel, permissoes: acesso.ver, edicao: acesso.editar };
     req.sessaoId = sessao.id;
     if (this.reflector.getAllAndOverride<boolean>('soAdmin', alvo) && u.papel !== 'admin') {
       throw erro(403, 'Só administradores podem fazer isso.');
     }
     if (u.papel === 'admin') return true;
     // usuário comum: a permissão é conferida a cada pedido, então mudar o acesso vale na hora
-    if (!rotaLiberada(chaveDaRota(ctx), permissoes)) throw erro(403, 'Você não tem acesso a esta área.');
+    const rota = chaveDaRota(ctx);
+    if (!rotaLiberada(rota, acesso)) {
+      // vê a aba mas não pode editar: avisa que o acesso é só de consulta
+      if (!rota.startsWith('GET ') && rotaLiberada('GET' + rota.slice(rota.indexOf(' ')), { ver: acesso.ver, editar: acesso.ver })) {
+        throw erro(403, 'Seu acesso a esta área é só para visualizar. Peça a um administrador para liberar a edição.');
+      }
+      throw erro(403, 'Você não tem acesso a esta área.');
+    }
     return true;
   }
 }

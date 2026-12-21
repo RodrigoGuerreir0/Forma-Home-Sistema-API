@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PrismaService } from '../prisma.service';
 import { agora, ehDuplicado, erro, novoId, validar } from '../common/util';
 import { COOKIE, DIAS_SESSAO, Publico, SoAdmin } from './auth.guard';
-import { CHAVES, permissoesDoUsuario } from './permissoes';
+import { acessoDoUsuario, CHAVES, gravarAcesso } from './permissoes';
 import { conferirSenha, gerarHash, novoToken, problemaNaSenha } from './senha';
 
 const LoginIn = z.object({ email: z.string().trim().toLowerCase().max(190), senha: z.string().max(200) });
@@ -12,8 +12,10 @@ const UsuarioIn = z.object({
   email: z.string().trim().toLowerCase().email('E-mail inválido.').max(190),
   senha: z.string().max(200).optional().default(''),
   papel: z.enum(['admin', 'usuario']).optional().default('usuario'),
-  // abas que o usuário pode ver (ignorado para administrador, que vê tudo)
+  // abas que o usuário pode ver e, dentre elas, as que pode editar (ignorado para administrador, que tem tudo).
+  // Aba em 'edicao' vale como vista mesmo que falte em 'permissoes'.
   permissoes: z.array(z.enum(CHAVES)).max(CHAVES.length).optional().default([]),
+  edicao: z.array(z.enum(CHAVES)).max(CHAVES.length).optional().default([]),
 });
 
 // Trava simples contra chute de senha: 5 erros em 15 min bloqueiam aquele e-mail por 15 min.
@@ -31,8 +33,10 @@ function registrarErro(chave: string) {
   else t.n++;
 }
 
-const publicoDoUsuario = (u: any) => ({ id: u.id, nome: u.nome, email: u.email, papel: u.papel, permissoes: permissoesDoUsuario(u), criado_em: u.criado_em });
-const gravarPermissoes = (papel: string, lista: string[]) => (papel === 'admin' ? null : JSON.stringify([...new Set(lista)].sort()));
+const publicoDoUsuario = (u: any) => {
+  const a = acessoDoUsuario(u);
+  return { id: u.id, nome: u.nome, email: u.email, papel: u.papel, permissoes: a.ver, edicao: a.editar, criado_em: u.criado_em };
+};
 
 function cookieSessao(req: any, valor: string, maxAgeSeg: number): string {
   // atrás do servidor do site (https), o pedido chega com x-forwarded-proto=https
@@ -101,7 +105,7 @@ export class UsuariosController {
       const u = await this.db.usuario.create({
         data: {
           id: novoId(), nome: b.nome, email: b.email, senha_hash: await gerarHash(b.senha), papel: b.papel,
-          permissoes: gravarPermissoes(b.papel, b.permissoes), criado_em: agora(),
+          permissoes: gravarAcesso(b.papel, b.permissoes, b.edicao), criado_em: agora(),
         },
       });
       return publicoDoUsuario(u);
@@ -121,7 +125,7 @@ export class UsuariosController {
       if (id === req.usuario.id) throw erro(400, 'Você não pode tirar o seu próprio acesso de administrador.');
       if ((await this.db.usuario.count({ where: { papel: 'admin' } })) <= 1) throw erro(400, 'O sistema precisa de pelo menos um administrador.');
     }
-    const data: any = { nome: b.nome, email: b.email, papel: b.papel, permissoes: gravarPermissoes(b.papel, b.permissoes) };
+    const data: any = { nome: b.nome, email: b.email, papel: b.papel, permissoes: gravarAcesso(b.papel, b.permissoes, b.edicao) };
     if (b.senha) {
       const p = problemaNaSenha(b.senha);
       if (p) throw erro(400, p);
