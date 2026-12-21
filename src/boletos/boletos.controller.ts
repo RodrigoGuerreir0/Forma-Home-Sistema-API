@@ -169,6 +169,29 @@ export class BoletosController {
     const perto = (a: string | null, b: string, dias: number) =>
       !!a && Math.abs(parseData(a).getTime() - parseData(b).getTime()) <= dias * 86400000;
 
+    // últimas categorias usadas para o mesmo beneficiário (pelo CNPJ dos boletos já lançados ou pelo nome do fornecedor da conta)
+    const nomeSimples = (s: any) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const catsPorCnpj: Record<string, string[]> = {};
+    const catsPorNome: Record<string, string[]> = {};
+    const junta = (m: Record<string, string[]>, k: string, cat: string) => {
+      if (!k || !cat) return;
+      const xs = (m[k] ||= []);
+      if (!xs.includes(cat) && xs.length < 3) xs.push(cat);
+    };
+    if (pend.length) {
+      const comCat: any[] = await db.contaPagar.findMany({
+        where: { categoria_id: { not: null } }, select: { id: true, fornecedor: true, categoria_id: true }, orderBy: { vencimento: 'desc' }, take: 3000,
+      });
+      const catDaConta = new Map<string, string>(comCat.map((c) => [c.id, c.categoria_id]));
+      for (const b of todos) if (b.conta_pagar_id && b.beneficiario_cnpj) junta(catsPorCnpj, b.beneficiario_cnpj, catDaConta.get(b.conta_pagar_id) || '');
+      for (const c of comCat) junta(catsPorNome, nomeSimples(c.fornecedor), c.categoria_id);
+    }
+    const categoriasDe = (b: any): string[] => {
+      const out: string[] = [...(catsPorCnpj[b.beneficiario_cnpj] || [])];
+      for (const c of catsPorNome[nomeSimples(b.beneficiario)] || []) if (!out.includes(c)) out.push(c);
+      return out.slice(0, 3);
+    };
+
     const itens = filtrados.map((b: any) => {
       const conta: any = b.conta_pagar_id ? contaPorId.get(b.conta_pagar_id) : null;
       let sugestao: any = null;
@@ -186,6 +209,7 @@ export class BoletosController {
         dias: b.vencimento ? Math.round((parseData(b.vencimento).getTime() - parseData(h).getTime()) / 86400000) : null,
         conta: conta ? { id: conta.id, descricao: conta.descricao, status: conta.status, vencimento: conta.vencimento, data_pagamento: conta.data_pagamento } : null,
         sugestao,
+        categorias_sugeridas: b.status === 'pendente' ? categoriasDe(b) : [],
       };
     });
 

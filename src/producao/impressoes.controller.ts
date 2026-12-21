@@ -250,6 +250,10 @@ export class ImpressoesController {
           vasos: entradas.filter((m: any) => m.impressora_id === i.id).reduce((a: number, m: any) => a + m.quantidade, 0),
         },
         ultima: u ? { titulo: u.titulo, status: u.status, fim: u.fim } : null,
+        // impressões do dia (inclusive a que está rodando) para a linha do tempo de 0h a 24h
+        trilha: doDia.filter((x: any) => x.impressora_id === i.id)
+          .map((x: any) => ({ inicio: x.inicio, fim: x.fim, status: x.status, titulo: x.titulo }))
+          .sort((a: any, b: any) => String(a.inicio).localeCompare(String(b.inicio))),
       };
     });
     const conta = (st: string) => linhas.filter((l: any) => l.estado === st).length;

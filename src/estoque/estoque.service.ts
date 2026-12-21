@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
-import { agora, ehDuplicado, erro, fmt, hoje, novoId, round, soma } from '../common/util';
+import { agora, ehDuplicado, erro, fmt, hoje, isoData, novoId, parseData, round, soma, somarDias } from '../common/util';
 import { compararCmv, recalcularPeps, recalcularPepsSeguro } from './custo-peps';
+import { vendasPorProdutoLigado } from './vendas-por-produto';
 
 export const FATOR_UN: Record<string, number> = { g: 1, kg: 1000, ml: 1, l: 1000, cm: 1, m: 100, un: 1 };
 export const FAMILIA_UN: Record<string, string> = { g: 'massa', kg: 'massa', ml: 'volume', l: 'volume', cm: 'comp', m: 'comp', un: 'un' };
 const CORTE_PADRAO = 10.0;
+const DIAS_PRECO = 180; // janela do preço médio de venda usado na margem do produto
 
 type Tx = Prisma.TransactionClient;
 
@@ -173,7 +175,12 @@ export class EstoqueService {
     const corte = await this.valorCorte();
     const produtos = await this.db.produto.findMany({ orderBy: { nome: 'asc' } });
     const fichas = await this.db.fichaTecnica.findMany({ orderBy: { id: 'asc' } });
+    // preço médio de venda dos SKUs ligados (últimos DIAS_PRECO dias), para a margem de cada produto
+    const desde = isoData(somarDias(parseData(hoje()), -DIAS_PRECO));
+    const vendas = await vendasPorProdutoLigado(this.db, { inicio: desde }).catch(() => new Map<string, { valor: number; unidades: number }>());
     return produtos.map((p) => {
+      const v = vendas.get(p.id);
+      const venda = v && v.unidades > 0 ? { desde, dias: DIAS_PRECO, unidades: round(v.unidades, 3), valor: v.valor, preco_medio: round(v.valor / v.unidades, 2) } : null;
       const ficha = fichas
         .filter((f) => f.produto_id === p.id && insumos[f.insumo_id])
         .map((f) => {
@@ -185,7 +192,9 @@ export class EstoqueService {
         });
       const custo_insumos = soma(ficha.map((x) => x.custo));
       const corte_isopor = cortePorUnidade(ficha, insumos, corte);
-      return { ...p, ficha, custo_insumos, corte_isopor, cmv_unitario: custo_insumos + p.mao_de_obra + corte_isopor };
+      const cmv_unitario = custo_insumos + p.mao_de_obra + corte_isopor;
+      const margem = venda ? { unitaria: round(venda.preco_medio - cmv_unitario, 2), percentual: venda.preco_medio > 0 ? round(((venda.preco_medio - cmv_unitario) / venda.preco_medio) * 100, 1) : null } : null;
+      return { ...p, ficha, custo_insumos, corte_isopor, cmv_unitario, venda, margem };
     });
   }
 
@@ -452,7 +461,7 @@ export class EstoqueService {
     await recalcularPepsSeguro(this.db, Object.keys(necessidades));
     // custo da baixa já pelo PEPS
     const custo = (await this.db.movimentacao.aggregate({ where: { lote_id: lote }, _sum: { custo_total: true } }))._sum.custo_total || 0;
-    return { custo_total: custo, insumos_baixados: Object.keys(necessidades).length, devolucao_id: dev ? dev.id : null };
+    return { custo_total: custo, insumos_baixados: Object.keys(necessidades).length, devolucao_id: dev ? dev.id : null, mov_id: movs[0]?.id ?? null };
   }
 
   async excluirBaixa(movId: string) {

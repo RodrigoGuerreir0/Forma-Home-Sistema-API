@@ -2,6 +2,7 @@ import { Controller, Get, Query, Res } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma.service';
 import { hoje, round } from '../common/util';
+import { vendasPorProdutoLigado } from './vendas-por-produto';
 
 /**
  * Movimentações agrupadas por operação, painel de CMV e relatório Excel para a contabilidade.
@@ -154,12 +155,7 @@ export class RelatoriosController {
     // receita por produto (itens das notas baixadas, pelo SKU ligado)
     const receitaProd = new Map<string, number>();
     if (notasBaixa.length) {
-      const linhas: any[] = await this.db.$queryRawUnsafe(
-        `SELECT s.produto_id AS produto_id, SUM(i.valor_total) AS valor
-           FROM notas_venda_itens i JOIN notas_venda n ON n.id = i.nota_id JOIN produtos_skus s ON s.codigo = i.codigo
-          WHERE n.tipo = 'venda' AND n.estoque_status = 'baixada' AND n.data_emissao >= ? AND n.data_emissao <= ?
-          GROUP BY s.produto_id`, inicio, fim);
-      for (const l of linhas) receitaProd.set(l.produto_id, round(Number(l.valor), 2));
+      for (const [pid, v] of await vendasPorProdutoLigado(this.db, { inicio, fim, soBaixadas: true })) receitaProd.set(pid, v.valor);
     }
     const porProduto = [...custoProd.entries()].map(([pid, c]) => {
       const u = unidades.get(pid) || 0;

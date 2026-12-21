@@ -52,15 +52,18 @@ export class PainelController {
     const atual = fluxo[fluxo.length - 1];
 
     // ---------- despesas por categoria no mês ----------
+    // agrupa pelo id (a tela usa o id para abrir Lançamentos já filtrado); '' = sem categoria
     const porCat: Record<string, number> = {};
     for (const l of lancs) {
       if (interno(l) || l.valor >= 0 || l.data < iniMes || l.data > fimMes) continue;
-      const nome = (l.categoria_id && cats[l.categoria_id]) || 'Sem categoria';
-      porCat[nome] = (porCat[nome] || 0) - l.valor;
+      const id = l.categoria_id && cats[l.categoria_id] ? l.categoria_id : '';
+      porCat[id] = (porCat[id] || 0) - l.valor;
     }
     const ordenadas = Object.entries(porCat).sort((a, b) => b[1] - a[1]);
-    const despesas = ordenadas.slice(0, 7).map(([nome, valor]) => ({ nome, valor: round(valor) }));
-    if (ordenadas.length > 7) despesas.push({ nome: `Outras (${ordenadas.length - 7})`, valor: round(soma(ordenadas.slice(7).map(([, v]) => v))) });
+    const despesas: { nome: string; valor: number; categoria_id: string | null; outras?: boolean }[] = ordenadas
+      .slice(0, 7)
+      .map(([id, valor]) => ({ nome: id ? cats[id] : 'Sem categoria', valor: round(valor), categoria_id: id || null }));
+    if (ordenadas.length > 7) despesas.push({ nome: `Outras (${ordenadas.length - 7})`, valor: round(soma(ordenadas.slice(7).map(([, v]) => v))), categoria_id: null, outras: true });
 
     // ---------- contas a pagar ----------
     const cp = new ContasPagarController(this.db);

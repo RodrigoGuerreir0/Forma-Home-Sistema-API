@@ -37,7 +37,8 @@ const FreteIn = z.object({
 });
 const DocsFiscaisIn = z.object({ docs: z.array(z.object({ doc_id: z.string(), valor: zn(z.number().gt(0)) })) });
 const AplicacaoIn = z.object({ ids: z.array(z.string()).min(1).max(5000), conta_destino_id: z.string() });
-const LoteIn = z.object({ ids: z.array(z.string()).min(1), categoria_id: z.string() });
+// sobrescrever: troca também a categoria de quem já tem uma (seleção múltipla da tela de Lançamentos)
+const LoteIn = z.object({ ids: z.array(z.string()).min(1).max(5000), categoria_id: z.string(), sobrescrever: z.boolean().default(false) });
 const LancIdIn = z.object({ lancamento_id: z.string() });
 
 const vazio = (v?: string) => v || undefined;
@@ -110,6 +111,7 @@ export class FinanceiroController {
   lancamentos(@Query() q: any) {
     return this.s.listarLancamentos({
       conta_id: vazio(q.conta_id), inicio: vazio(q.inicio), fim: vazio(q.fim), tipo: vazio(q.tipo), situacao: vazio(q.situacao), busca: vazio(q.busca), valor: vazio(q.valor),
+      categoria_id: vazio(q.categoria_id),
     });
   }
 

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Injectable, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { PrismaService } from '../prisma.service';
 import { agora, erro, novoId, round, validar, zData, zn } from '../common/util';
@@ -134,6 +134,34 @@ export class EstoqueVendasService {
     return res;
   }
 
+  /**
+   * Prévia (sem gravar nada) do que acontece ao trocar a data de início: quantas notas seriam baixadas,
+   * quantas baixas seriam desfeitas e quantas ficariam esperando vínculo de SKU. Mesmas regras de executar().
+   */
+  async previaInicio(data: string | null) {
+    const desfazer = await this.db.notaVenda.count({
+      where: { estoque_status: 'baixada', OR: [{ situacao: { not: 'autorizada' } }, ...(data ? [{ data_emissao: { lt: data } }] : [{}])] },
+    });
+    const res = { data, desfazer, baixar: 0, sem_vinculo: 0, mantidas: 0 };
+    if (!data) return res;
+    res.mantidas = await this.db.notaVenda.count({ where: { estoque_status: 'baixada', situacao: 'autorizada', data_emissao: { gte: data } } });
+    const skus = new Set<string>((await this.db.produtoSku.findMany({ select: { codigo: true } })).map((s: any) => s.codigo));
+    let cursor: string | undefined;
+    for (;;) {
+      const notas = await this.db.notaVenda.findMany({
+        where: { tipo: 'venda', situacao: 'autorizada', estoque_status: '', data_emissao: { gte: data }, ...(cursor ? { id: { gt: cursor } } : {}) },
+        select: { id: true, itens: { select: { codigo: true } } }, orderBy: { id: 'asc' }, take: 1000,
+      });
+      if (!notas.length) break;
+      cursor = notas[notas.length - 1].id;
+      for (const n of notas) {
+        if (!n.itens.length || n.itens.some((i: any) => !skus.has(i.codigo))) res.sem_vinculo++;
+        else res.baixar++;
+      }
+    }
+    return res;
+  }
+
   /** Sugestão de insumos que voltam numa devolução. */
   async propostaDevolucao(id: string) {
     const dev = await this.db.notaVenda.findUnique({ where: { id }, include: { itens: true } });
@@ -218,8 +246,20 @@ export class EstoqueVendasController {
   constructor(private readonly prisma: PrismaService, private readonly svc: EstoqueVendasService) {}
   private get db(): any { return this.prisma as any; }
 
+  /**
+   * Situação da baixa pelas notas. Com ?previa=AAAA-MM-DD (ou ?previa=nenhuma para desligar) devolve também
+   * `previa`: o que salvar essa data faria (só leitura, nada é gravado).
+   */
   @Get()
-  async situacao() {
+  async situacao(@Query('previa') previa?: string) {
+    if (previa !== undefined && previa !== '') {
+      const data = previa === 'nenhuma' ? null : validar(zData, previa);
+      return { ...(await this.situacaoAtual()), previa: await this.svc.previaInicio(data) };
+    }
+    return this.situacaoAtual();
+  }
+
+  private async situacaoAtual() {
     const inicio = await this.svc.inicio();
     const w = inicio ? { data_emissao: { gte: inicio } } : { id: '-' };
     const [baixadas, pendentes, devolucoes, negativos, skusSem] = await Promise.all([
