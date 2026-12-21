@@ -92,7 +92,7 @@ export const ROTAS: Record<string, readonly Chave[] | typeof LOGADO> = {
   'DELETE /api/fin/cartoes/:id/faturas/:comp/vincular': ['financeiro.cartoes'],
 
   // src/contabil/contabil.controller.ts
-  'GET /api/contabil/balancete': ['contabilidade.balancete'],
+  'GET /api/contabil/balancete': ['contabilidade.balancete', 'contabilidade.abertura'],
   'GET /api/contabil/dre': ['contabilidade.dre'],
   'GET /api/contabil/razao': ['contabilidade.balancete'],
   'GET /api/contabil/plano': ['contabilidade.plano'],
@@ -164,7 +164,7 @@ export const ROTAS: Record<string, readonly Chave[] | typeof LOGADO> = {
   'DELETE /api/baixas/:id': ['movimentacoes.lista'],
   'GET /api/resumo': [],
   'GET /api/dashboard': [],
-  'GET /api/movimentacoes': [],
+  'GET /api/movimentacoes': ['insumos', 'movimentacoes.lista'],
 
   // src/estoque/relatorios.ts
   'GET /api/movimentacoes/operacoes': ['movimentacoes.lista'],

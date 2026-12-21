@@ -233,8 +233,50 @@ export class ContasPagarController {
       c.categoria_nome = cats[c.categoria_id] || '';
       c.lancamento = lancs[c.lancamento_id] || null;
     }
+    await this.sugerirDoExtrato(lista);
     lista.sort((a, b) => (a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : a.descricao.localeCompare(b.descricao)));
     return lista;
+  }
+
+  /**
+   * Pagar em 1 clique: para cada conta em aberto, procura no extrato bancário uma saída de mesmo valor
+   * perto do vencimento (10 dias antes até 10 depois) que ainda não esteja ligada a nada.
+   * Só lê: preenche c.sugestao_extrato = { id, data, descricao, valor, conta_id, conta_nome } ou null.
+   * Cada saída é sugerida para uma conta só (a de vencimento mais perto).
+   */
+  private async sugerirDoExtrato(lista: any[]) {
+    const abertas = lista.filter((c) => c.status !== 'paga');
+    for (const c of lista) c.sugestao_extrato = null;
+    if (!abertas.length) return;
+    const JANELA = 10;
+    const vencs = abertas.map((c) => c.vencimento).sort();
+    const ini = isoData(somarDias(parseData(vencs[0]), -JANELA));
+    const fim = isoData(somarDias(parseData(vencs[vencs.length - 1]), JANELA));
+    const lancs: any[] = await this.db.lancamento.findMany({
+      where: { valor: { lt: 0 }, transf_par_id: null, data: { gte: ini, lte: fim } },
+      select: { id: true, data: true, descricao: true, valor: true, conta_id: true }, orderBy: { data: 'asc' }, take: 5000,
+    });
+    if (!lancs.length) return;
+    const usados = new Set((await this.db.contaPagar.findMany({ where: { lancamento_id: { not: null } }, select: { lancamento_id: true } })).map((c) => c.lancamento_id));
+    for (const v of await this.db.vinculoFatura.findMany({ select: { lancamento_id: true } })) usados.add(v.lancamento_id);
+    const contas = Object.fromEntries((await this.db.contaBancaria.findMany({ select: { id: true, nome: true } })).map((c) => [c.id, c.nome]));
+    // pares possíveis (conta, saída), do mais perto do vencimento ao mais longe
+    const pares: { c: any; l: any; d: number }[] = [];
+    for (const c of abertas) {
+      const ref = parseData(c.vencimento);
+      for (const l of lancs) {
+        if (usados.has(l.id) || Math.abs(Math.abs(l.valor) - c.valor) >= TOL) continue;
+        const d = Math.abs(difDias(parseData(l.data), ref));
+        if (d <= JANELA) pares.push({ c, l, d });
+      }
+    }
+    pares.sort((a, b) => a.d - b.d);
+    const tomadas = new Set<string>();
+    for (const { c, l } of pares) {
+      if (c.sugestao_extrato || tomadas.has(l.id)) continue;
+      tomadas.add(l.id);
+      c.sugestao_extrato = { id: l.id, data: l.data, descricao: l.descricao, valor: l.valor, conta_id: l.conta_id, conta_nome: contas[l.conta_id] || '' };
+    }
   }
 
   @Get('resumo')

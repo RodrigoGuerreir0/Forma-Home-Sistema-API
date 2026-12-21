@@ -93,6 +93,53 @@ export function lerXml(xml: string, cnpjEmpresa: string): Lida {
   };
 }
 
+/**
+ * Período anterior de mesmo tamanho, para comparar.
+ * Começando no dia 1: volta o mesmo número de meses (1 a 21/dez compara com 1 a 21/nov; o ano todo com o ano anterior).
+ * Senão: os mesmos N dias logo antes do início.
+ */
+export function periodoAnterior(inicio?: string, fim?: string): { inicio: string; fim: string } | null {
+  if (!inicio || !fim || fim < inicio || !/^\d{4}-\d{2}-\d{2}$/.test(inicio) || !/^\d{4}-\d{2}-\d{2}$/.test(fim)) return null;
+  const iso = (x: Date) => x.toISOString().slice(0, 10);
+  const ultimoDia = (a: number, m0: number) => new Date(Date.UTC(a, m0 + 1, 0)).getUTCDate();
+  const [ai, mi, di] = inicio.split('-').map(Number);
+  const [af, mf, df] = fim.split('-').map(Number);
+  if (di === 1) {
+    const meses = (af - ai) * 12 + (mf - mi) + 1;
+    const ini = new Date(Date.UTC(ai, mi - 1 - meses, 1, 12));
+    const baseFim = new Date(Date.UTC(af, mf - 1 - meses, 1, 12));
+    const ult = ultimoDia(baseFim.getUTCFullYear(), baseFim.getUTCMonth());
+    const dia = df === ultimoDia(af, mf - 1) ? ult : Math.min(df, ult);
+    baseFim.setUTCDate(dia);
+    return { inicio: iso(ini), fim: iso(baseFim) };
+  }
+  const dias = Math.round((Date.parse(fim + 'T12:00:00Z') - Date.parse(inicio + 'T12:00:00Z')) / 86400000) + 1;
+  const f = new Date(inicio + 'T12:00:00Z');
+  f.setUTCDate(f.getUTCDate() - 1);
+  const i = new Date(f);
+  i.setUTCDate(i.getUTCDate() - dias + 1);
+  return { inicio: iso(i), fim: iso(f) };
+}
+
+/**
+ * Soma das vendas autorizadas por produto (descrição do item na nota), maiores primeiro.
+ * Filtro opcional por período e canal ("direta" = sem marketplace). Pode ser usada por outros módulos.
+ */
+export async function vendasPorProduto(db: any, f: { inicio?: string; fim?: string; canal?: string } = {}, limite = 10) {
+  const conds: string[] = ["n.situacao = 'autorizada'", "n.tipo = 'venda'"];
+  const params: any[] = [];
+  if (f.inicio) { conds.push('n.data_emissao >= ?'); params.push(f.inicio); }
+  if (f.fim) { conds.push('n.data_emissao <= ?'); params.push(f.fim); }
+  if (f.canal !== undefined && f.canal !== '' && f.canal !== 'todos') { conds.push('n.canal_cnpj = ?'); params.push(f.canal === 'direta' ? '' : f.canal); }
+  const lim = Math.max(1, Math.min(1000, Math.floor(Number(limite) || 10)));
+  const linhas: any[] = await db.$queryRawUnsafe(
+    `SELECT i.descricao AS nome, SUM(i.quantidade) AS quantidade, SUM(i.valor_total) AS valor
+       FROM notas_venda_itens i JOIN notas_venda n ON n.id = i.nota_id
+      WHERE ${conds.join(' AND ')}
+      GROUP BY i.descricao ORDER BY valor DESC LIMIT ${lim}`, ...params);
+  return linhas.map((p: any) => ({ nome: p.nome, quantidade: Number(p.quantidade), valor: round(Number(p.valor), 2) }));
+}
+
 @Controller('api/vendas')
 export class VendasController {
   constructor(private readonly prisma: PrismaService, private readonly estoqueVendas: EstoqueVendasService) {}
@@ -241,6 +288,9 @@ export class VendasController {
     if (q.situacao === 'autorizada') w.situacao = 'autorizada';
     if (q.situacao === 'cancelada') w.situacao = { in: ['cancelada', 'estornada', 'denegada'] };
     if (q.canal !== undefined && q.canal !== '' && q.canal !== 'todos') w.canal_cnpj = q.canal === 'direta' ? '' : q.canal;
+    // estado de destino ("??" = sem UF, como no painel) e notas com um produto (descrição do item)
+    if (q.uf) w.uf = q.uf === '??' ? '' : String(q.uf).slice(0, 2).toUpperCase();
+    if (q.produto) w.itens = { some: { descricao: String(q.produto).slice(0, 255) } };
     if (q.busca) {
       const b = String(q.busca).trim();
       const d = b.replace(/\D/g, '');
@@ -252,42 +302,71 @@ export class VendasController {
   // ---------- painel ----------
   private ajustado = false;
 
+  /** Totais de um conjunto de notas (já filtradas por período e canal). */
+  private totais(notas: any[]) {
+    const soma = (xs: any[], k = 'valor_total') => round(xs.reduce((a, x) => a + (x[k] || 0), 0), 2);
+    const ok = notas.filter((x: any) => x.situacao === 'autorizada');
+    const vendas = ok.filter((x: any) => x.tipo === 'venda');
+    const devol = ok.filter((x: any) => x.tipo === 'devolucao');
+    const outras = ok.filter((x: any) => x.tipo === 'outra');
+    const canceladas = notas.filter((x: any) => x.situacao !== 'autorizada');
+    const totalVendas = soma(vendas);
+    const totalDevol = soma(devol);
+    return {
+      vendas: { qtd: vendas.length, valor: totalVendas },
+      devolucoes: { qtd: devol.length, valor: totalDevol },
+      liquido: round(totalVendas - totalDevol, 2),
+      ticket_medio: vendas.length ? round(totalVendas / vendas.length, 2) : 0,
+      pecas: round(vendas.reduce((a: number, x: any) => a + (x.qtd_itens || 0), 0), 0),
+      frete: soma(vendas, 'frete'),
+      impostos: soma(vendas, 'impostos'),
+      taxa_devolucao: totalVendas ? round((totalDevol / totalVendas) * 100, 1) : 0,
+      canceladas: { qtd: canceladas.length, valor: soma(canceladas) },
+      outras: { qtd: outras.length, valor: soma(outras) },
+    };
+  }
+
+  /**
+   * Painel. Filtros: inicio, fim e canal (CNPJ do canal ou "direta"). O canal filtra tudo, menos a lista de canais
+   * (que continua mostrando todos para a pessoa poder trocar). "anterior" traz os totais do período anterior para comparar.
+   */
   @Get('resumo')
   async resumo(@Query() q: any) {
     if (!this.ajustado) { this.ajustado = true; await this.ajustarCanais(); }
     const canais = await this.canais();
-    const notas = await this.db.notaVenda.findMany({
-      where: this.where({ inicio: q.inicio, fim: q.fim }),
-      select: { id: true, tipo: true, situacao: true, data_emissao: true, valor_total: true, canal_cnpj: true, uf: true, qtd_itens: true, frete: true, desconto: true, impostos: true },
-    });
+    const canal = q.canal && q.canal !== 'todos' ? String(q.canal) : '';
+    const doCanal = (x: any) => !canal || (x.canal_cnpj || '') === (canal === 'direta' ? '' : canal);
+    const sel = { id: true, tipo: true, situacao: true, data_emissao: true, valor_total: true, canal_cnpj: true, uf: true, qtd_itens: true, frete: true, desconto: true, impostos: true };
+    const todas = await this.db.notaVenda.findMany({ where: this.where({ inicio: q.inicio, fim: q.fim }), select: sel });
+    const notas = todas.filter(doCanal);
     const ok = notas.filter((x: any) => x.situacao === 'autorizada');
     const vendas = ok.filter((x: any) => x.tipo === 'venda');
-    const devol = ok.filter((x: any) => x.tipo === 'devolucao');
     const soma = (xs: any[], k = 'valor_total') => round(xs.reduce((a, x) => a + (x[k] || 0), 0), 2);
-    const canceladas = notas.filter((x: any) => x.situacao !== 'autorizada');
 
     // por dia
-    const dias = new Map<string, { data: string; vendas: number; devolucoes: number; qtd: number }>();
+    const dias = new Map<string, { data: string; vendas: number; devolucoes: number; qtd: number; pecas: number }>();
     if (q.inicio && q.fim && q.fim >= q.inicio) {
       const d = new Date(q.inicio + 'T12:00:00Z');
       const fim = new Date(q.fim + 'T12:00:00Z');
       for (let i = 0; d <= fim && i < 400; i++, d.setUTCDate(d.getUTCDate() + 1)) {
         const s = d.toISOString().slice(0, 10);
-        dias.set(s, { data: s, vendas: 0, devolucoes: 0, qtd: 0 });
+        dias.set(s, { data: s, vendas: 0, devolucoes: 0, qtd: 0, pecas: 0 });
       }
     }
     for (const x of ok) {
-      const dd = dias.get(x.data_emissao) || { data: x.data_emissao, vendas: 0, devolucoes: 0, qtd: 0 };
-      if (x.tipo === 'venda') { dd.vendas = round(dd.vendas + x.valor_total, 2); dd.qtd++; }
+      const dd = dias.get(x.data_emissao) || { data: x.data_emissao, vendas: 0, devolucoes: 0, qtd: 0, pecas: 0 };
+      if (x.tipo === 'venda') { dd.vendas = round(dd.vendas + x.valor_total, 2); dd.qtd++; dd.pecas = round(dd.pecas + (x.qtd_itens || 0), 0); }
       if (x.tipo === 'devolucao') dd.devolucoes = round(dd.devolucoes + x.valor_total, 2);
       dias.set(x.data_emissao, dd);
     }
 
-    // por canal
+    // por canal: sempre de todas as notas do período (a faixa de canais mostra todos)
     const porCanal = new Map<string, { cnpj: string; nome: string; qtd: number; valor: number; devolucoes: number }>();
-    for (const x of ok) {
-      if (x.tipo === 'outra') continue;
+    let semCanal = 0;
+    for (const x of todas) {
+      if (x.situacao !== 'autorizada' || x.tipo === 'outra') continue;
       const k = x.canal_cnpj || '';
+      if (!k) semCanal++;
       const c = porCanal.get(k) || { cnpj: k, nome: this.nomeCanal(canais, k), qtd: 0, valor: 0, devolucoes: 0 };
       if (x.tipo === 'venda') { c.qtd++; c.valor = round(c.valor + x.valor_total, 2); } else c.devolucoes = round(c.devolucoes + x.valor_total, 2);
       porCanal.set(k, c);
@@ -298,21 +377,9 @@ export class VendasController {
     for (const x of vendas) porUf.set(x.uf || '??', round((porUf.get(x.uf || '??') || 0) + x.valor_total, 2));
 
     // produtos mais vendidos
-    let produtos: any[] = [];
-    if (vendas.length) {
-      const conds: string[] = ["n.situacao = 'autorizada'", "n.tipo = 'venda'"];
-      const params: any[] = [];
-      if (q.inicio) { conds.push('n.data_emissao >= ?'); params.push(q.inicio); }
-      if (q.fim) { conds.push('n.data_emissao <= ?'); params.push(q.fim); }
-      produtos = await this.db.$queryRawUnsafe(
-        `SELECT i.descricao AS nome, SUM(i.quantidade) AS quantidade, SUM(i.valor_total) AS valor
-           FROM notas_venda_itens i JOIN notas_venda n ON n.id = i.nota_id
-          WHERE ${conds.join(' AND ')}
-          GROUP BY i.descricao ORDER BY valor DESC LIMIT 10`, ...params);
-      produtos = produtos.map((p: any) => ({ nome: p.nome, quantidade: Number(p.quantidade), valor: round(Number(p.valor), 2) }));
-    }
+    const produtos = vendas.length ? await vendasPorProduto(this.db, { inicio: q.inicio, fim: q.fim, canal }, 10) : [];
 
-    // últimos 12 meses (independente do filtro)
+    // últimos 12 meses (independente do período, mas respeita o canal)
     const base = (q.fim || hoje()).slice(0, 7);
     const meses: string[] = [];
     for (let i = 11; i >= 0; i--) {
@@ -321,7 +388,7 @@ export class VendasController {
       meses.push(dt.toISOString().slice(0, 7));
     }
     const doAno = await this.db.notaVenda.findMany({
-      where: { data_emissao: { gte: `${meses[0]}-01`, lte: `${meses[11]}-31` }, situacao: 'autorizada', tipo: { in: ['venda', 'devolucao'] } },
+      where: { ...this.where({ canal }), data_emissao: { gte: `${meses[0]}-01`, lte: `${meses[11]}-31` }, situacao: 'autorizada', tipo: { in: ['venda', 'devolucao'] } },
       select: { data_emissao: true, tipo: true, valor_total: true },
     });
     const porMes = meses.map((mes) => {
@@ -331,23 +398,21 @@ export class VendasController {
       return { mes, entradas: v, saidas: d, resultado: round(v - d, 2) };
     });
 
-    const totalVendas = soma(vendas);
-    const totalDevol = soma(devol);
+    // período anterior, para comparar
+    const ant = periodoAnterior(q.inicio, q.fim);
+    let anterior: any = null;
+    if (ant) {
+      const xs = await this.db.notaVenda.findMany({ where: this.where({ ...ant, canal }), select: sel });
+      anterior = { ...ant, totais: this.totais(xs) };
+    }
+
     return {
       total_notas: await this.db.notaVenda.count(),
       periodo: { inicio: q.inicio || null, fim: q.fim || null },
-      totais: {
-        vendas: { qtd: vendas.length, valor: totalVendas },
-        devolucoes: { qtd: devol.length, valor: totalDevol },
-        liquido: round(totalVendas - totalDevol, 2),
-        ticket_medio: vendas.length ? round(totalVendas / vendas.length, 2) : 0,
-        pecas: round(vendas.reduce((a: number, x: any) => a + (x.qtd_itens || 0), 0), 0),
-        frete: soma(vendas, 'frete'),
-        impostos: soma(vendas, 'impostos'),
-        taxa_devolucao: totalVendas ? round((totalDevol / totalVendas) * 100, 1) : 0,
-        canceladas: { qtd: canceladas.length, valor: soma(canceladas) },
-        outras: { qtd: ok.filter((x: any) => x.tipo === 'outra').length, valor: soma(ok.filter((x: any) => x.tipo === 'outra')) },
-      },
+      canal: canal || null,
+      totais: this.totais(notas),
+      anterior,
+      sem_canal: semCanal,
       por_dia: [...dias.values()].sort((a, b) => a.data.localeCompare(b.data)),
       por_mes: porMes,
       por_canal: [...porCanal.values()].sort((a, b) => b.valor - a.valor),
@@ -357,17 +422,54 @@ export class VendasController {
   }
 
   // ---------- lista ----------
+  /**
+   * Notas do filtro, das mais recentes para as mais antigas, em páginas (offset + limite).
+   * Na primeira página (offset 0) vêm também: contagem por tipo/situação (chips), totais por dia e
+   * quantas notas do período estão sem canal. Cada nota traz os itens (para abrir na linha).
+   */
   @Get('notas')
   async notas(@Query() q: any) {
     const canais = await this.canais();
     const w = this.where(q);
-    const [total, notas, soma] = await Promise.all([
+    const limite = Math.max(1, Math.min(Number(q.limite) || 300, 2000));
+    const offset = Math.max(0, Math.floor(Number(q.offset) || 0));
+    const primeira = offset === 0;
+    const semChips = { ...q, tipo: undefined, situacao: undefined };
+    const autorizadas = { AND: [w, { situacao: 'autorizada' }] };
+    const [total, notas, soma, grupos, porDia, valorDia, semCanal] = await Promise.all([
       this.db.notaVenda.count({ where: w }),
-      this.db.notaVenda.findMany({ where: w, orderBy: [{ data_emissao: 'desc' }, { numero: 'desc' }], take: Math.min(Number(q.limite) || 300, 2000), omit: { xml: true } }),
-      this.db.notaVenda.aggregate({ where: { ...w, situacao: 'autorizada' }, _sum: { valor_total: true } }),
+      this.db.notaVenda.findMany({
+        where: w, orderBy: [{ data_emissao: 'desc' }, { numero: 'desc' }], skip: offset, take: limite, omit: { xml: true },
+        include: { itens: { select: { id: true, codigo: true, descricao: true, cfop: true, quantidade: true, valor_total: true } } },
+      }),
+      this.db.notaVenda.aggregate({ where: autorizadas, _sum: { valor_total: true } }),
+      primeira ? this.db.notaVenda.groupBy({ by: ['tipo', 'situacao'], where: this.where(semChips), _count: { _all: true } }) : null,
+      primeira ? this.db.notaVenda.groupBy({ by: ['data_emissao'], where: w, _count: { _all: true } }) : null,
+      primeira ? this.db.notaVenda.groupBy({ by: ['data_emissao', 'tipo'], where: autorizadas, _sum: { valor_total: true } }) : null,
+      primeira ? this.db.notaVenda.count({ where: { ...this.where({ inicio: q.inicio, fim: q.fim }), canal_cnpj: '', situacao: 'autorizada', tipo: { in: ['venda', 'devolucao'] } } }) : null,
     ]);
+    let extras: any = {};
+    if (primeira) {
+      const cont = { todos: 0, venda: 0, devolucao: 0, outra: 0, autorizada: 0, cancelada: 0 };
+      for (const g of grupos) {
+        const k = g._count._all;
+        cont.todos += k;
+        if (g.tipo in cont) (cont as any)[g.tipo] += k;
+        if (g.situacao === 'autorizada') cont.autorizada += k; else cont.cancelada += k;
+      }
+      const dias = new Map<string, { data: string; qtd: number; vendas: number; devolucoes: number }>();
+      for (const g of porDia) dias.set(g.data_emissao, { data: g.data_emissao, qtd: g._count._all, vendas: 0, devolucoes: 0 });
+      for (const g of valorDia) {
+        const d = dias.get(g.data_emissao);
+        if (!d) continue;
+        if (g.tipo === 'venda') d.vendas = round(g._sum.valor_total || 0, 2);
+        if (g.tipo === 'devolucao') d.devolucoes = round(g._sum.valor_total || 0, 2);
+      }
+      extras = { contagens: cont, dias: [...dias.values()].sort((a, b) => b.data.localeCompare(a.data)), sem_canal: semCanal };
+    }
     return {
-      total, valor: round(soma._sum.valor_total || 0, 2),
+      total, valor: round(soma._sum.valor_total || 0, 2), offset, limite,
+      ...extras,
       notas: notas.map((x: any) => ({ ...x, tipo_nome: TIPOS[x.tipo], canal: this.nomeCanal(canais, x.canal_cnpj), canal_deduzido: x.canal_origem === 'pagamento' || x.canal_origem === 'manual' })),
     };
   }

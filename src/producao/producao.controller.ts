@@ -14,6 +14,9 @@ export const MOTIVOS_BAIXA: Record<string, string> = {
   uso_interno: 'Uso interno / amostra',
 };
 
+/** Dias usados na média de saída diária (alerta de falta por dias de cobertura). */
+const JANELA_SAIDA = 30;
+
 const Item = z.object({ modelo_id: z.string().min(1), cor_id: z.string().min(1), quantidade: zn(z.number().int().gt(0)) });
 const EntradaIn = z.object({
   data: zData,
@@ -117,15 +120,21 @@ export class ProducaoController {
     const h = hoje();
     const ini14 = isoData(somarDias(parseData(h), -13));
     const ini7 = isoData(somarDias(parseData(h), -6));
-    const [modelos, cores, impressoras, saldos, recentes] = await Promise.all([
+    const iniSaida = isoData(somarDias(parseData(h), -(JANELA_SAIDA - 1)));
+    const [modelos, cores, impressoras, saldos, recentes, saidas] = await Promise.all([
       this.db.prodModelo.findMany({ orderBy: { nome: 'asc' } }),
       this.db.prodCor.findMany({ orderBy: { nome: 'asc' } }),
       this.db.prodImpressora.findMany({ orderBy: { nome: 'asc' } }),
       this.saldos(),
       this.db.prodMovimento.findMany({ where: { data: { gte: ini14 } } }),
+      // saída "de verdade" (montagem/venda e uso interno) para a média diária; defeito e ajuste não contam
+      this.db.prodMovimento.groupBy({
+        by: ['modelo_id', 'cor_id'], where: { tipo: 'baixa', motivo: { in: ['montagem', 'uso_interno'] }, data: { gte: iniSaida } }, _sum: { quantidade: true },
+      }),
     ]);
     const modeloPor = new Map(modelos.map((x: any) => [x.id, x]));
     const corPor = new Map(cores.map((x: any) => [x.id, x]));
+    const saidaPor = new Map<string, number>(saidas.map((g: any) => [`${g.modelo_id}|${g.cor_id}`, g._sum.quantidade || 0]));
 
     const itens: any[] = [];
     for (const [k, saldo] of saldos) {
@@ -133,9 +142,13 @@ export class ProducaoController {
       const mo: any = modeloPor.get(mid);
       const co: any = corPor.get(cid);
       const deHoje = recentes.filter((r: any) => r.data === h && r.modelo_id === mid && r.cor_id === cid);
+      const media = Math.round(((saidaPor.get(k) || 0) / JANELA_SAIDA) * 10) / 10;
       itens.push({
         modelo_id: mid, modelo: mo?.nome || '?', cor_id: cid, cor: co?.nome || '?', hex: co?.hex || '',
         saldo,
+        // média de vasos que saem por dia e para quantos dias o saldo dá (null = sem saída no período)
+        saida_media_dia: media,
+        cobertura_dias: media > 0 ? Math.floor(Math.max(0, saldo) / media) : null,
         produzido_hoje: deHoje.filter((r: any) => r.tipo === 'entrada').reduce((a: number, r: any) => a + r.quantidade, 0),
         baixado_hoje: deHoje.filter((r: any) => r.tipo === 'baixa').reduce((a: number, r: any) => a + r.quantidade, 0),
       });
@@ -166,6 +179,7 @@ export class ProducaoController {
     const ultimos7 = dias.slice(-7);
     return {
       hoje: h,
+      janela_saida_dias: JANELA_SAIDA,
       itens,
       totais: {
         saldo: sum(itens, 'saldo'),

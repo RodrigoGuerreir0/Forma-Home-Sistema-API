@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { recalcularPepsSeguro } from '../estoque/custo-peps';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
-import { agora, difDias, ehDuplicado, erro, isoData, novoId, parseData, round, soma, somarDias, TOL } from '../common/util';
+import { agora, difDias, ehDuplicado, erro, hoje, isoData, novoId, parseData, round, soma, somarDias, TOL } from '../common/util';
 import { chaveExata, hashes, normalizar, RE_APLICACAO, sinal, tipoConta } from './texto';
 import { atualizarPar, desligarTransferencia, mensagemTransf, outraConta, RE_TRANSF, sincronizarTransferencia } from './transferencias';
 
@@ -372,11 +372,13 @@ export class FinanceiroService {
     let saldo = inicial + antes;
     const saldoAnterior = saldo;
     const apos: Record<string, number> = {};
+    const dia: Record<string, number> = {};
     let entradas = 0;
     let saidas = 0;
     for (const l of itens) {
       saldo += l.valor;
       apos[l.id] = round(saldo, 2);
+      dia[l.data] = apos[l.id]; // o último do dia fica: saldo no fim do dia
       if (l.valor > 0) entradas += l.valor; else saidas -= l.valor;
     }
     return {
@@ -388,6 +390,7 @@ export class FinanceiroService {
       saldo_atual: round(inicial + total, 2),
       lancamentos: itens.length,
       saldo_apos: apos,
+      saldo_dia: dia,
     };
   }
 
@@ -415,6 +418,8 @@ export class FinanceiroService {
       Object.assign(f, { categoria_id: null, vinculos: { none: {} }, transf_par_id: null });
       filtrarAplic = true;
     }
+    // categoria: vem pela URL (Dashboard, Visão geral e Conferência contábil abrem a lista já filtrada)
+    if (q.categoria_id && !['sem_identificacao', 'sem_categoria', 'aplicacao_sugerida', 'aplicacao'].includes(s)) f.categoria_id = q.categoria_id;
     if (q.busca) f.descricao = { contains: q.busca };
     // valor: procura o número digitado tanto em entradas quanto em saídas
     const alvo = q.valor ? Math.abs(Number(String(q.valor).replace(',', '.'))) : NaN;
@@ -518,6 +523,22 @@ export class FinanceiroService {
 
   async categoriaEmLote(b: any) {
     if (!(await this.db.categoria.findUnique({ where: { id: b.categoria_id } }))) throw erro(400, 'Categoria não encontrada');
+    if (b.sobrescrever) {
+      // um a um, com as mesmas travas da troca individual (frete, aplicação, transferência entre contas)
+      let aplicados = 0;
+      let transferencias = 0;
+      const recusados: string[] = [];
+      for (const id of [...new Set<string>(b.ids)]) {
+        try {
+          const r = await this.editarLancamento(id, { categoria_id: b.categoria_id });
+          aplicados++;
+          if (r.transferencia) transferencias++;
+        } catch (e: any) {
+          recusados.push(e?.message || 'Não foi possível trocar a categoria');
+        }
+      }
+      return { aplicados, transferencias, ignorados: recusados.length, motivo: recusados[0] || null };
+    }
     const r = await this.db.lancamento.updateMany({
       where: { id: { in: b.ids }, categoria_id: null, transf_par_id: null },
       data: { categoria_id: b.categoria_id, categoria_auto: false },
@@ -765,12 +786,16 @@ export class FinanceiroService {
     const ent = await this.db.lancamento.aggregate({ where: { ...f, transf_par_id: null, valor: { gt: 0 } }, _sum: { valor: true } });
     const sai = await this.db.lancamento.aggregate({ where: { ...f, transf_par_id: null, valor: { lt: 0 } }, _sum: { valor: true } });
     const semId = await this.db.lancamento.count({ where: { ...f, valor: { lt: 0 }, categoria_id: null, vinculos: { none: {} }, transf_par_id: null } });
+    // medidor de conciliação: quantos pagamentos do período existem (identificados = total - sem identificação)
+    const pagamentos = await this.db.lancamento.count({ where: { ...f, valor: { lt: 0 } } });
     const todasNotas = await this.notasComPagamento();
     const notas = todasNotas.filter((n) => n.em_aberto > TOL);
     const selecionadas = contas.filter((c) => !q.conta_id || c.id === q.conta_id);
+    const series = await this.saldos30Dias(contas);
     return {
       saldo: soma(selecionadas.map((c) => c.saldo)),
-      contas,
+      contas: contas.map((c) => ({ ...c, serie_30d: series[c.id] || [] })),
+      pagamentos_total: pagamentos,
       entradas: ent._sum.valor || 0,
       saidas: Math.abs(sai._sum.valor || 0),
       pagamentos_sem_identificacao: semId,
@@ -779,6 +804,28 @@ export class FinanceiroService {
       notas_em_aberto_qtd: notas.length,
       notas_quitadas: todasNotas.filter((n) => n.quitada).sort((a: any, b: any) => (a.quitada_em < b.quitada_em ? 1 : -1)),
     };
+  }
+
+  /** Saldo de cada conta no fim de cada um dos últimos 30 dias (31 pontos, do mais antigo até hoje), para o sparkline. */
+  private async saldos30Dias(contas: { id: string; saldo: number }[]): Promise<Record<string, { data: string; saldo: number }[]>> {
+    const hj = parseData(hoje());
+    const dias = Array.from({ length: 31 }, (_, i) => isoData(somarDias(hj, i - 30)));
+    const g = await this.db.lancamento.groupBy({ by: ['conta_id', 'data'], _sum: { valor: true }, where: { data: { gt: dias[0] } } });
+    const mov: Record<string, Record<string, number>> = {};
+    for (const x of g) (mov[x.conta_id] ||= {})[x.data] = x._sum.valor || 0;
+    const out: Record<string, { data: string; saldo: number }[]> = {};
+    for (const c of contas) {
+      const m = mov[c.id] || {};
+      // lançamentos com data depois de hoje (ex.: manuais agendados) já estão no saldo atual: tira antes de voltar no tempo
+      let s = c.saldo - soma(Object.entries(m).filter(([d]) => d > dias[30]).map(([, v]) => v));
+      const pts: { data: string; saldo: number }[] = [];
+      for (let i = 30; i >= 0; i--) {
+        pts.unshift({ data: dias[i], saldo: round(s, 2) });
+        s -= m[dias[i]] || 0;
+      }
+      out[c.id] = pts;
+    }
+    return out;
   }
 
   // ---------- relatório para a contabilidade ----------
