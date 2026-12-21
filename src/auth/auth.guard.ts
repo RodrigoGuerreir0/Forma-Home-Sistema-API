@@ -65,7 +65,7 @@ export class AuthGuard implements CanActivate {
     const rota = chaveDaRota(ctx);
     if (!rotaLiberada(rota, acesso)) {
       // vê a aba mas não pode editar: avisa que o acesso é só de consulta
-      if (!rota.startsWith('GET ') && rotaLiberada('GET' + rota.slice(rota.indexOf(' ')), { ver: acesso.ver, editar: acesso.ver })) {
+      if (!rota.startsWith('GET ') && rotaLiberada(rota, { ver: acesso.ver, editar: acesso.ver })) {
         throw erro(403, 'Seu acesso a esta área é só para visualizar. Peça a um administrador para liberar a edição.');
       }
       throw erro(403, 'Você não tem acesso a esta área.');
