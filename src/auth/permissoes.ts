@@ -2,7 +2,8 @@
  * Permissões por aba do sistema.
  *
  * Cada aba do site tem uma chave (ex.: 'financeiro.lancamentos'). O administrador marca, na tela de
- * Usuários, quais chaves cada usuário tem. Administrador vê tudo.
+ * Usuários, o nível de cada usuário em cada aba: sem acesso, só ver, ou ver e editar.
+ * Administrador vê e edita tudo.
  *
  * A API confere a permissão em TODA rota pela tabela ROTAS abaixo ("MÉTODO /caminho" -> chaves que
  * liberam a rota). Rota que não está na tabela fica só para administradores: uma rota nova nunca nasce
@@ -276,21 +277,59 @@ export const ROTAS: Record<string, readonly Chave[] | typeof LOGADO> = {
   'GET /api/vendas/exportar.zip': ['vendas.notas'],
 };
 
-/** Rota está liberada para quem tem estas permissões? */
-export function rotaLiberada(chaveRota: string, permissoes: readonly string[]): boolean {
+/**
+ * Nível de acesso numa aba: 'ver' (só consulta) ou 'editar' (consulta e altera).
+ * Rota GET é consulta; qualquer outro método (POST, PUT, PATCH, DELETE) altera algo e exige 'editar'.
+ */
+export const NIVEIS = ['ver', 'editar'] as const;
+export type Nivel = (typeof NIVEIS)[number];
+
+/** O que o usuário pode fazer: abas que vê (inclui as que edita) e abas que edita. */
+export interface Acesso { ver: string[]; editar: string[] }
+
+const ehChave = (c: any): c is Chave => (CHAVES as readonly string[]).includes(c);
+
+/** Rota está liberada para este acesso? Consulta (GET) pede 'ver'; o resto pede 'editar'. */
+export function rotaLiberada(chaveRota: string, acesso: Acesso): boolean {
   const regra = ROTAS[chaveRota];
   if (regra === undefined) return false;
   if (regra === LOGADO) return true;
-  return regra.some((c) => permissoes.includes(c));
+  const lista = chaveRota.startsWith('GET ') ? acesso.ver : acesso.editar;
+  return regra.some((c) => lista.includes(c));
 }
 
-/** Lê a lista de permissões gravada no usuário (texto JSON), descartando chaves que não existem mais. */
-export function permissoesDoUsuario(u: { papel: string; permissoes?: string | null }): string[] {
-  if (u.papel === 'admin') return [...CHAVES];
+/**
+ * Lê o acesso gravado no usuário (texto JSON).
+ * Formato atual: { "insumos": "ver", "produtos": "editar" }.
+ * Formato antigo (lista de abas, de antes dos níveis): cada aba da lista vale como 'editar',
+ * que era o que ela liberava. Chaves que não existem mais e níveis desconhecidos são descartados.
+ */
+export function acessoDoUsuario(u: { papel: string; permissoes?: string | null }): Acesso {
+  if (u.papel === 'admin') return { ver: [...CHAVES], editar: [...CHAVES] };
+  let bruto: any;
   try {
-    const lista = JSON.parse(u.permissoes || '[]');
-    return Array.isArray(lista) ? lista.filter((c: any) => (CHAVES as readonly string[]).includes(c)) : [];
+    bruto = JSON.parse(u.permissoes || '{}');
   } catch {
-    return [];
+    return { ver: [], editar: [] };
   }
+  const mapa: Record<string, Nivel> = {};
+  if (Array.isArray(bruto)) {
+    for (const c of bruto) if (ehChave(c)) mapa[c] = 'editar';
+  } else if (bruto && typeof bruto === 'object') {
+    for (const [c, n] of Object.entries(bruto)) if (ehChave(c) && (NIVEIS as readonly any[]).includes(n)) mapa[c] = n as Nivel;
+  }
+  const ver = CHAVES.filter((c) => mapa[c]);
+  const editar = CHAVES.filter((c) => mapa[c] === 'editar');
+  return { ver, editar };
+}
+
+/** Texto a gravar no usuário. Toda aba editável também é visível. Administrador: null (tem tudo). */
+export function gravarAcesso(papel: string, ver: readonly string[], editar: readonly string[]): string | null {
+  if (papel === 'admin') return null;
+  const mapa: Record<string, Nivel> = {};
+  for (const c of CHAVES) {
+    if (editar.includes(c)) mapa[c] = 'editar';
+    else if (ver.includes(c)) mapa[c] = 'ver';
+  }
+  return JSON.stringify(mapa);
 }
