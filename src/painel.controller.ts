@@ -4,6 +4,7 @@ import { EstoqueService } from './estoque/estoque.service';
 import { FinanceiroService } from './financeiro/financeiro.service';
 import { ContasPagarController } from './contas-pagar/contas-pagar.controller';
 import { competencia, diasNoMes, hoje, isoData, parseData, round, soma, somarDias, somarMeses } from './common/util';
+import { corteDoMes, saldosAte } from './financeiro/saldos-ate';
 
 /** Dados do Dashboard: saldos, fluxo de caixa, contas a pagar, despesas, estoque e pendências. */
 @Controller('api/painel')
@@ -20,6 +21,10 @@ export class PainelController {
 
     // ---------- bancos ----------
     const contas = await this.fin.contasComSaldo();
+    // saldo de fechamento do mês escolhido (mês atual = hoje) e do mês anterior, para o card e o "Saldo por conta"
+    const fech = await saldosAte(this.db, corteDoMes(mes));
+    const [aAnt, mAnt] = somarMeses(ano, m, -1);
+    const fechAnt = await saldosAte(this.db, corteDoMes(competencia(aAnt, mAnt)));
     const saldoInicial = soma(contas.map((c) => c.saldo_inicial));
     const saldoTotal = soma(contas.map((c) => c.saldo));
     const lancs = await this.db.lancamento.findMany({ select: { data: true, valor: true, categoria_id: true, transf_par_id: true } });
@@ -109,6 +114,8 @@ export class PainelController {
         saldo_total: round(saldoTotal), saldo_corrente: round(saldoCorrente),
         contas: contas.map((c) => ({ id: c.id, nome: c.nome, banco: c.banco, tipo: c.tipo, saldo: round(c.saldo) })).sort((a, b) => b.saldo - a.saldo),
         saldo_diario: saldoDiario,
+        // saldos no fim do mês escolhido (ou hoje, se for o mês atual): ate, atual, total, total_corrente, contas[{conta_id,nome,banco,tipo,saldo}]
+        fechamento: { ...fech, total_mes_anterior: fechAnt.total, ate_mes_anterior: fechAnt.ate },
       },
       mes_atual: atual,
       fluxo,

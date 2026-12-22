@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { agora, difDias, ehDuplicado, erro, hoje, isoData, novoId, parseData, round, soma, somarDias, TOL } from '../common/util';
 import { chaveExata, hashes, normalizar, RE_APLICACAO, sinal, tipoConta } from './texto';
+import { saldoAposPorConta } from './saldo-apos';
 import { atualizarPar, desligarTransferencia, mensagemTransf, outraConta, RE_TRANSF, sincronizarTransferencia } from './transferencias';
 
 export const BANCOS = ['Itaú', 'Bradesco', 'Banco do Brasil', 'Nubank', 'Santander', 'Caixa', 'Inter', 'Outro'];
@@ -471,9 +472,12 @@ export class FinanceiroService {
       g.forEach((x) => (tam[x.importacao_id] = x._count._all));
     }
     const qtd = await this.contarAnexos(out.map((i) => i.id));
+    // saldo real da conta após cada lançamento (como no extrato do banco), independente dos filtros da lista
+    const apos = await saldoAposPorConta(this.db, out);
     for (const i of out) {
       i.importacao_qtd = tam[i.importacao_id] || 1;
       i.anexos_qtd = qtd[i.id] || 0;
+      i.saldo_apos = apos[i.id] ?? null;
     }
     return out;
   }

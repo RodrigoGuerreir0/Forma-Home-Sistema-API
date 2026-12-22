@@ -217,6 +217,8 @@ export const ROTAS: Record<string, readonly Chave[] | typeof LOGADO> = {
   'PUT /api/fin/lancamentos/:id/frete': ['financeiro.lancamentos'],
   'DELETE /api/fin/lancamentos/:id/frete': ['financeiro.lancamentos'],
   'GET /api/fin/dashboard': ['financeiro.visao-geral'],
+  // src/financeiro/saldos-ate.ts
+  'GET /api/fin/saldos': ['financeiro.visao-geral'],
   'GET /api/fin/relatorio.xlsx': [],
   'GET /api/fin/relatorio.zip': ['financeiro.lancamentos'],
   'GET /api/fin/devolucoes': ['financeiro.lancamentos'],

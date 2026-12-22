@@ -23,10 +23,11 @@ import { RelatoriosController } from './estoque/relatorios';
 import { ExtratosPdfController } from './financeiro/extratos-pdf.controller';
 import { ContabilController } from './contabil/contabil.controller';
 import { ImobilizadoController } from './contabil/imobilizado';
+import { SaldosAteController } from './financeiro/saldos-ate';
 
 @Module({
   imports: [PrismaModule],
-  controllers: [AuthController, UsuariosController, SaudeController, EstoqueController, CartaoExtratoController, CartoesController, ContasPagarController, FinanceiroController, ImportacaoController, FiscalController, PainelController, BoletosController, ProducaoController, ImpressoesController, VendasController, EstoqueVendasController, RelatoriosController, ExtratosPdfController, ImobilizadoController, ContabilController],
+  controllers: [AuthController, UsuariosController, SaudeController, EstoqueController, CartaoExtratoController, CartoesController, ContasPagarController, FinanceiroController, ImportacaoController, FiscalController, PainelController, BoletosController, ProducaoController, ImpressoesController, VendasController, EstoqueVendasController, RelatoriosController, ExtratosPdfController, ImobilizadoController, ContabilController, SaldosAteController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }, EstoqueService, FinanceiroService, EstoqueVendasService],
 })
 export class AppModule {}
